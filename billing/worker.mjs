@@ -1,9 +1,13 @@
 import { cookie, getMember, hash, sandboxOrigin, sessionToken, signIn } from './access.mjs';
-import { activeHolidayCoupon, holidayCents, plans } from './catalog.mjs';
+import { activeHolidayCoupon, holidayCents, isProduction, plans } from './catalog.mjs';
+import { finishMemberSignIn, oauthConfigured, startMemberSignIn } from './member-auth.mjs';
 import { entitlement, handleWebhook, openPortal, RequestError, startCheckout, stripeClient } from './stripe.mjs';
 
 const NO_CACHE = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 const API = {
+  '/api/config': 'GET',
+  '/api/auth/start': 'GET',
+  '/api/auth/callback': 'GET',
   '/api/login': 'POST',
   '/api/logout': 'POST',
   '/api/status': 'GET',
@@ -50,6 +54,22 @@ async function readJson(request) {
   }
 }
 
+async function latestEdition(env, now) {
+  return env.DB.prepare(`
+    SELECT weekday_research, premium_research FROM research_editions
+    WHERE publish_at <= ? ORDER BY publish_at DESC, edition_id DESC LIMIT 1
+  `).bind(now).first();
+}
+
+async function liveCheckoutOpen(env, now) {
+  return env.ENABLE_LIVE_CHECKOUT === 'true' && oauthConfigured(env) &&
+    /^rk_live_[A-Za-z0-9]+$/.test(env.STRIPE_LIVE_KEY ?? '') &&
+    /^whsec_[A-Za-z0-9_]+$/.test(env.STRIPE_WEBHOOK_SECRET ?? '') &&
+    /^bpc_[A-Za-z0-9]+$/.test(env.STRIPE_PORTAL_CONFIGURATION ?? '') &&
+    Object.values(plans).every(plan => /^price_[A-Za-z0-9]+$/.test(env[plan.variable] ?? '')) &&
+    Boolean(await latestEdition(env, now));
+}
+
 function publicPlans(env, member, status, now) {
   const coupon = status === 'none' ? activeHolidayCoupon(env, now) : null;
   const pending = member.checkout_expires > now;
@@ -62,12 +82,15 @@ function publicPlans(env, member, status, now) {
   }));
 }
 
-export function createWorker({ client = stripeClient, clock = () => Date.now() } = {}) {
+export function createWorker({ client = stripeClient, clock = () => Date.now(), exchangeIdentity } = {}) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
       try {
+        const production = isProduction(env);
         const origin = sandboxOrigin(env.PUBLIC_ORIGIN);
+        if (production && !origin.startsWith('https://')) throw new Error('Production requires an HTTPS origin');
+        const billingClient = () => client(production ? env.STRIPE_LIVE_KEY : env.STRIPE_TEST_KEY, production);
         if (url.origin !== origin) return json({ error: 'Unexpected origin.' }, 421);
         if (!url.pathname.startsWith('/api/')) return assetResponse(request, env);
         if (!Object.hasOwn(API, url.pathname)) return json({ error: 'Unknown route.' }, 404);
@@ -75,17 +98,36 @@ export function createWorker({ client = stripeClient, clock = () => Date.now() }
         if (request.method !== method) return json({ error: 'Method not allowed.' }, 405, { Allow: method });
         const now = Math.floor(clock() / 1000);
 
+        if (url.pathname === '/api/config') {
+          return json({ production, signInAvailable: !production || oauthConfigured(env) });
+        }
+        if (url.pathname === '/api/auth/start' || url.pathname === '/api/auth/callback') {
+          if (!production) throw new RequestError(404, 'Unknown route.');
+          if (url.pathname === '/api/auth/start') {
+            if (request.headers.get('Sec-Fetch-Site') === 'cross-site') throw new RequestError(403, 'Unexpected sign-in origin.');
+            return await startMemberSignIn(env, origin, now);
+          }
+          const result = await finishMemberSignIn(request, env, origin, now, exchangeIdentity);
+          if (result instanceof Response) return result;
+          const headers = new Headers({ ...NO_CACHE, Location: '/', 'Referrer-Policy': 'no-referrer' });
+          headers.append('Set-Cookie', result.clearedState);
+          headers.append('Set-Cookie', cookie(result.session, origin, true));
+          const prior = sessionToken(request, true);
+          if (prior) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await hash(prior)).run();
+          return new Response(null, { status: 303, headers });
+        }
         if (url.pathname === '/api/webhook') {
           const raw = await readBody(request, 1024 * 1024);
-          await handleWebhook(client(env.STRIPE_TEST_KEY), env, raw, request.headers.get('Stripe-Signature'), now);
+          await handleWebhook(billingClient(), env, raw, request.headers.get('Stripe-Signature'), now);
           return json({ received: true });
         }
         if (method === 'POST' && request.headers.get('Origin') !== origin) {
           throw new RequestError(403, 'Unexpected origin.');
         }
 
-        const session = sessionToken(request);
+        const session = sessionToken(request, production);
         if (url.pathname === '/api/login') {
+          if (production) throw new RequestError(404, 'Unknown route.');
           const { token } = await readJson(request);
           const newSession = await signIn(env.DB, env.TESTER_HASHES, token, now);
           if (!newSession) throw new RequestError(401, 'Sandbox access code is invalid.');
@@ -94,27 +136,44 @@ export function createWorker({ client = stripeClient, clock = () => Date.now() }
         }
         if (url.pathname === '/api/logout') {
           if (session) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await hash(session)).run();
-          return json({ signedIn: false }, 200, { 'Set-Cookie': cookie(null, origin) });
+          return json({ signedIn: false }, 200, { 'Set-Cookie': cookie(null, origin, production) });
         }
 
-        const member = await getMember(env.DB, env.TESTER_HASHES, session, now);
-        if (!member) throw new RequestError(401, 'Sign in to the billing sandbox.');
+        const member = await getMember(env.DB, env.TESTER_HASHES, session, now, production);
+        if (!member) throw new RequestError(401, 'Sign in to access billing.');
 
         switch (url.pathname) {
           case '/api/checkout': {
+            if (production && !await liveCheckoutOpen(env, now)) {
+              throw new RequestError(503, 'New subscriptions are not available yet.');
+            }
             const { plan, quotedCents } = await readJson(request);
             if (typeof plan !== 'string') throw new RequestError(400, 'Choose a valid plan.');
-            return json(await startCheckout(client(env.STRIPE_TEST_KEY), env, member, plan, origin, now, quotedCents));
+            return json(await startCheckout(billingClient(), env, member, plan, origin, now, quotedCents));
           }
           case '/api/portal':
-            return json(await openPortal(client(env.STRIPE_TEST_KEY), env, member, origin));
+            return json(await openPortal(billingClient(), env, member, origin));
           case '/api/status':
           case '/api/research': {
-            const access = await entitlement(client(env.STRIPE_TEST_KEY), env, member, now);
+            const access = await entitlement(member.stripe_customer ? billingClient() : null, env, member, now);
             if (url.pathname === '/api/status') {
-              return json({ ...access, hasBillingAccount: Boolean(member.stripe_customer), plans: publicPlans(env, member, access.status, now) });
+              return json({
+                ...access,
+                hasBillingAccount: Boolean(member.stripe_customer),
+                plans: publicPlans(env, member, access.status, now),
+                checkoutOpen: !production || await liveCheckoutOpen(env, now),
+              });
             }
-            if (access.tier === 'free') throw new RequestError(403, 'A verified sandbox subscription is required.');
+            if (access.tier === 'free') throw new RequestError(403, 'A verified subscription is required.');
+            if (production) {
+              const edition = await latestEdition(env, now);
+              if (!edition) throw new RequestError(503, 'No research edition is available.');
+              return json({
+                tier: access.tier,
+                weekdayResearch: edition.weekday_research,
+                aiResearch: access.tier === 'premium' ? edition.premium_research : null,
+              });
+            }
             return json({
               tier: access.tier,
               weekdayResearch: 'Weekday research access verified in the sandbox.',
@@ -124,7 +183,7 @@ export function createWorker({ client = stripeClient, clock = () => Date.now() }
         }
       } catch (error) {
         if (error instanceof RequestError) return json({ error: error.message }, error.status);
-        console.error('Billing sandbox request failed', url.pathname, error.type ?? error.name, error.code ?? '');
+        console.error('Billing request failed', url.pathname, error.type ?? error.name, error.code ?? '');
         return json({ error: 'Billing is temporarily unavailable. Please try again.' }, 503);
       }
     },

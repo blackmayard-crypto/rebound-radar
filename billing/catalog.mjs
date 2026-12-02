@@ -29,8 +29,10 @@ export const subscriptionEvents = [
   'charge.dispute.closed',
 ];
 
+export const isProduction = env => env.DEPLOYMENT_MODE === 'production';
+
 export function priceMatches(price, plan, env) {
-  return Boolean(price && price.livemode === false && price.id === env[plan.variable] &&
+  return Boolean(price && price.livemode === isProduction(env) && price.id === env[plan.variable] &&
     price.currency === 'usd' && price.unit_amount === plan.cents &&
     price.recurring?.interval === plan.interval && price.recurring.interval_count === 1 &&
     price.recurring.usage_type === 'licensed');

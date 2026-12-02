@@ -77,7 +77,7 @@ The Worker rejects live keys and live webhook objects. A successful browser redi
 1. A local Premium monthly Checkout and portal session passed against Rebound Radar's sandbox on November 25. For hosted review, test the remaining plan options, declined test payments, webhook replay, scheduled cancellation and access after the paid period. Use a sandbox Test Clock when testing renewals and period expiry.
 2. After deployment approval, create a dedicated Cloudflare Worker on Workers Free and a D1 database on D1 Free. Set the real D1 ID, apply migrations with `wrangler d1 migrations apply rebound-radar-billing-sandbox --remote`, set a fixed HTTPS `PUBLIC_ORIGIN`, and configure the remaining environment variables and secrets. Stay within free-plan quotas and keep paid upgrades disabled. The proposed review Worker has its own URL and links back to the public beta.
 3. After deployment approval, deploy the Worker from this directory. Register `/api/webhook` on that Worker in the Stripe sandbox using the event list above and API version `2026-11-18.endive`. Set the hosted endpoint's signing secret and repeat the sandbox checks. Validate that production Pages still shows the free beta.
-4. Before a live launch, replace tester codes with production authentication, add the actual research publishing pipeline and licensed data, review operating policies and risk handling, and validate the production configuration. This sandbox branch deliberately has no live switch. Obtain separate approval for merging, production deployment, any live Stripe changes, and accepting payments.
+4. The local sandbox settings do not enable live payments. Use the separate production configuration below to test production sign-in, verify approved research content and operating policies, and validate the release before accepting payments.
 
 ## Validation completed November 25, 2026
 
@@ -86,3 +86,37 @@ Automated tests run the Worker handlers with a local Cloudflare D1 database, det
 All eight automated tests passed. The local Worker HTTP check verified the preview page, security headers, logo, free beta redirect, tester sign-in, protected research gate, and sign-out. The local D1 migration and Wrangler deployment dry run passed. The package dependency audit reported zero vulnerabilities.
 
 A fresh app-created $19.99 Premium monthly Checkout completed with a Stripe test card and captured test payment. Stripe CLI forwarded signed events to the local app, which verified the invoice and enabled Premium research access. The app created a billing portal session, and a period-end cancellation set via the sandbox API kept the subscription active through the paid period. The app ran through a local Stripe CLI transport adapter. The browser could not display the localhost return page, so payment and access were verified through Stripe and the local API.
+
+## Production deployment
+
+The Worker defaults to sandbox mode. Production requires a separate Worker and D1
+database with the three migrations applied. Bind that database as `DB`, set
+`DEPLOYMENT_MODE=production`, and set `PUBLIC_ORIGIN` to the exact HTTPS membership
+origin. The placeholder database in `wrangler.jsonc` is for local development.
+
+Create a public Google OAuth web client with the membership origin plus
+`/api/auth/callback` as the authorized redirect URI. Store the client ID in
+`GOOGLE_CLIENT_ID` and the client secret in the Worker secret store as
+`GOOGLE_CLIENT_SECRET`. The app requests only the OpenID scope. Test sign-in,
+sign-out, and returning-member access before configuring live checkout.
+
+Configure the four live Stripe recurring price IDs, separate `STRIPE_LIVE_KEY`
+(restricted), `STRIPE_WEBHOOK_SECRET`, and `STRIPE_PORTAL_CONFIGURATION` for the
+same live Stripe account. Register `/api/webhook` with the events in
+`catalog.mjs`. The live prices must match the USD values above. If no coupon is
+configured, annual checkout uses the regular price. Checkout verifies the
+quoted total and does not yet support automatic tax. The first-year discount
+uses the previously reviewed coupon and date settings, with live IDs.
+
+Load an approved paid edition into the `research_editions` table using a bound
+statement. Its publication time is a UTC Unix timestamp in seconds. The current
+edition exposes `weekday_research` to both paid tiers and `premium_research` to
+Premium only. Keep draft and scheduled content private. The live Worker does
+not return the sandbox research fixtures.
+
+Keep `ENABLE_LIVE_CHECKOUT` unset while provisioning. Run the full payment and
+access checks for both tiers in a separately configured test environment
+before opening live checkout. Confirm portal cancellation, customer-facing
+policies, and the content publishing process. Set `ENABLE_LIVE_CHECKOUT=true`
+only once the production configuration is ready. Verify the first live order's
+entitlement and publish the membership link from the free beta.
