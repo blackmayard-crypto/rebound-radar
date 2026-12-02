@@ -89,6 +89,8 @@ A fresh app-created $19.99 Premium monthly Checkout completed with a Stripe test
 
 ## Production deployment
 
+For an existing production database, compare its schema with all three SQL migrations and check the Wrangler migration ledger before applying any migration. If the schema already matches but the ledger is absent, baseline the migration history separately before future migrations. The Worker deploy command must not replay migrations or enable live checkout.
+
 The Worker defaults to sandbox mode. Production requires a separate Worker and D1
 database with the three migrations applied. Bind that database as `DB`, set
 `DEPLOYMENT_MODE=production`, and set `PUBLIC_ORIGIN` to the exact HTTPS membership
