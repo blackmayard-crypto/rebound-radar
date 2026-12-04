@@ -4,7 +4,21 @@ const login = $('login');
 const account = $('account');
 const params = new URLSearchParams(location.search);
 const checkoutReturn = params.get('checkout');
-if (checkoutReturn) history.replaceState(null, '', '/');
+const signInFailed = params.get('sign_in') === 'failed';
+const signInMessages = {
+  client_rejected: 'Google rejected the app credentials. The site owner needs to verify the client ID and secret. Reference: client_rejected.',
+  code_rejected: 'Google rejected this sign-in attempt. Start a fresh sign-in. Reference: code_rejected.',
+  exchange_failed: 'The server could not complete Google sign-in. Reference: exchange_failed.',
+  identity_invalid: 'The Google identity response could not be verified. Reference: identity_invalid.',
+  state_invalid: 'This sign-in link is invalid. Start a fresh sign-in. Reference: state_invalid.',
+  cookie_missing: 'The sign-in cookie was missing or did not match. Start and finish sign-in in the same browser. Reference: cookie_missing.',
+  attempt_expired: 'This sign-in attempt expired or was already used. Start a fresh sign-in. Reference: attempt_expired.',
+  google_denied: 'Google sign-in was not completed. Reference: google_denied.',
+};
+const signInMessage = Object.hasOwn(signInMessages, params.get('reason'))
+  ? signInMessages[params.get('reason')] : 'Sign-in failed. Try again.';
+if (checkoutReturn || signInFailed) history.replaceState(null, '', '/');
+let config;
 let busy = false;
 
 async function api(route, data) {
@@ -29,8 +43,8 @@ function card(plan, canSubscribe) {
     `${money(plan.firstYearCents)} for the first year (50% off). Renews automatically at ${money(plan.cents)} per year unless you cancel before renewal in the billing portal.`;
   const button = document.createElement('button');
   button.className = 'btn primary';
-  button.textContent = plan.configured ? `Test ${plan.name} ${plan.interval === 'month' ? 'monthly' : 'annual'} checkout` :
-    'Sandbox price pending';
+  button.textContent = plan.configured ? `${config.production ? 'Subscribe to' : 'Test'} ${plan.name} ${plan.interval === 'month' ? 'monthly' : 'annual'}` :
+    'Price pending';
   button.disabled = !plan.configured || !canSubscribe;
   button.addEventListener('click', () => action(async () => {
     location.assign((await api('checkout', { plan: plan.key, quotedCents: plan.firstYearCents ?? plan.cents })).url);
@@ -44,9 +58,10 @@ async function refresh(returnState = null) {
   try {
     const current = await api('status');
     login.hidden = true;
+    $('member-login').hidden = true;
     account.hidden = false;
     $('manage').hidden = !current.hasBillingAccount;
-    const canSubscribe = ['none', 'canceled', 'incomplete_expired'].includes(current.status);
+    const canSubscribe = current.checkoutOpen && ['none', 'canceled', 'incomplete_expired'].includes(current.status);
     $('plans').replaceChildren(...current.plans.map(plan => card(plan, canSubscribe)));
     if (current.tier !== 'free') {
       const research = await api('research');
@@ -62,13 +77,16 @@ async function refresh(returnState = null) {
     } else if (returnState === 'abandoned') {
       status.textContent = 'Checkout closed. You can resume the same plan.';
     } else {
-      status.textContent = 'No verified subscription. Choose a plan or manage your existing billing.';
+      status.textContent = current.checkoutOpen ? 'Choose a plan or manage your existing billing.' : 'New subscriptions are not available yet.';
     }
   } catch (error) {
     if (error.status !== 401) throw error;
     account.hidden = true;
-    login.hidden = false;
-    status.textContent = 'Sign in with your sandbox access code.';
+    login.hidden = config.production;
+    $('member-login').hidden = !config.production || !config.signInAvailable;
+    status.textContent = config.production
+      ? (signInFailed ? signInMessage : config.signInAvailable ? 'Sign in to your membership.' : 'Member sign-in is not available yet.')
+      : 'Sign in with your sandbox access code.';
   }
 }
 
@@ -100,4 +118,9 @@ $('logout').addEventListener('click', () => action(async () => {
   await refresh();
 }));
 $('refresh').addEventListener('click', () => action(() => refresh()));
-action(() => refresh(checkoutReturn));
+action(async () => {
+  config = await api('config');
+  $('sandbox-label').hidden = config.production;
+  $('sandbox-note').hidden = config.production;
+  await refresh(checkoutReturn);
+});

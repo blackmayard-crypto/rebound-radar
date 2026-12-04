@@ -11,6 +11,7 @@
   },
   "type": "module",
   "dependencies": {
+    "jose": "^6.2.19",
     "stripe": "23.2.0"
   },
   "devDependencies": {

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Billing Sandbox · Rebound Radar</title>
+  <title>Research subscriptions · Rebound Radar</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/billing.js"></script>
 </head>
@@ -13,16 +13,17 @@
     <a href="/beta" class="btn">Open free beta</a>
   </header>
   <main>
-    <p class="eyebrow">STRIPE SANDBOX</p>
+    <p class="eyebrow" id="sandbox-label" hidden>STRIPE SANDBOX</p>
     <h1>Research subscriptions</h1>
-    <p class="muted">Use Stripe test cards. This preview uses billing fixtures and does not include stock rankings or research editions.</p>
-    <p id="status" role="status" aria-live="polite">Checking your sandbox session…</p>
+    <p class="muted" id="sandbox-note" hidden>Use Stripe test cards. This preview uses billing fixtures and does not include stock rankings or research editions.</p>
+    <p id="status" role="status" aria-live="polite">Checking your session…</p>
+    <a class="btn primary" id="member-login" href="/api/auth/start" hidden>Sign in with Google</a>
     <form id="login" hidden>
       <label for="token">Sandbox access code</label>
       <input id="token" name="token" type="password" autocomplete="off" required>
       <button class="btn primary">Sign in</button>
     </form>
-    <section id="account" hidden aria-label="Sandbox account">
+    <section id="account" hidden aria-label="Member account">
       <div class="actions">
         <button class="btn" id="manage" hidden>Manage billing</button>
         <button class="btn" id="refresh">Refresh status</button>

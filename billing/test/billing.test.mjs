@@ -8,6 +8,7 @@ import { hash } from '../access.mjs';
 import { plans } from '../catalog.mjs';
 import { stripeClient } from '../stripe.mjs';
 import { createWorker } from '../worker.mjs';
+import { exchangeGoogleCode, finishMemberSignIn } from '../member-auth.mjs';
 
 const origin = 'http://localhost:8787';
 const secret = 'whsec_local_suite';
@@ -20,21 +21,30 @@ let platform;
 
 before(async () => {
   platform = await getPlatformProxy({ configPath: 'wrangler.jsonc', persist: false });
-  for (const migration of ['0001_sandbox.sql', '0002_holiday_checkout.sql']) {
+  for (const migration of ['0001_sandbox.sql', '0002_holiday_checkout.sql', '0003_production_members.sql']) {
     const schema = await readFile(new URL('../migrations/' + migration, import.meta.url), 'utf8');
     await platform.env.DB.batch(schema.split(';').filter(sql => sql.trim()).map(sql => platform.env.DB.prepare(sql)));
   }
 });
 after(async () => { await platform?.dispose(); });
 
-function fixture(planKey = 'pro-month') {
+function fixture(planKey = 'pro-month', production = false) {
+  const baseUrl = production ? 'https://members.example.test' : origin;
+  let identity;
+  const testApp = production ? 'rebound-radar-billing' : appName;
   const plan = plans[planKey];
   const env = {
     DB: platform.env.DB,
-    PUBLIC_ORIGIN: origin,
+    PUBLIC_ORIGIN: baseUrl,
+    ...(production && {
+      DEPLOYMENT_MODE: 'production',
+      GOOGLE_CLIENT_ID: 'fixture-client-id',
+      GOOGLE_CLIENT_SECRET: 'fixture-client-secret',
+      STRIPE_LIVE_KEY: 'rk_live_fixture',
+    }),
     STRIPE_TEST_KEY: 'sk_test_fixture',
     STRIPE_WEBHOOK_SECRET: secret,
-    STRIPE_PORTAL_CONFIGURATION: 'bpc_sandbox',
+    STRIPE_PORTAL_CONFIGURATION: 'bpc_fixture',
     TESTER_HASHES: '{}',
     ASSETS: { fetch: () => new Response('Billing preview') },
   };
@@ -42,7 +52,7 @@ function fixture(planKey = 'pro-month') {
     const id = `price_${i}`;
     env[entry.variable] = id;
     return [key, {
-      id, active: true, livemode: false, currency: 'usd', unit_amount: entry.cents,
+      id, active: true, livemode: production, currency: 'usd', unit_amount: entry.cents,
       recurring: { interval: entry.interval, interval_count: 1, usage_type: 'licensed' },
     }];
   }));
@@ -54,7 +64,7 @@ function fixture(planKey = 'pro-month') {
     amountPaid: plan.cents,
     refundCents: 0,
     billingReason: 'subscription_cycle',
-    coupon: { id: 'rr_holiday_fixture', livemode: false, valid: true, percent_off: 50, duration: 'once' },
+    coupon: { id: 'rr_holiday_fixture', livemode: production, valid: true, percent_off: 50, duration: 'once' },
     discountCoupon: null,
     failure: false,
     refunded: false,
@@ -66,13 +76,13 @@ function fixture(planKey = 'pro-month') {
   };
   const client = {
     webhooks: sdk.webhooks,
-    customers: { create: async ({ metadata }) => ({ livemode: false, id: 'cus_' + metadata.member }) },
+    customers: { create: async ({ metadata }) => ({ livemode: production, id: 'cus_' + metadata.member }) },
     prices: { retrieve: async id => Object.values(catalog).find(price => price.id === id) },
     coupons: { retrieve: async () => state.coupon },
     checkout: { sessions: { create: async (params, { idempotencyKey }) => {
       if (!state.sessions.has(idempotencyKey)) state.sessions.set(idempotencyKey, params);
       return {
-        livemode: false, customer: params.customer, status: 'open', url: 'https://checkout.stripe.com/c/pay/fixture',
+        livemode: production, customer: params.customer, status: 'open', url: 'https://checkout.stripe.com/c/pay/fixture',
         currency: 'usd', amount_total: params.discounts ? plan.cents / 2 : plan.cents,
         total_details: { amount_discount: params.discounts ? plan.cents / 2 : 0 },
       };
@@ -92,7 +102,7 @@ function fixture(planKey = 'pro-month') {
         source: { type: 'coupon', coupon: state.discountCoupon },
       };
       return {
-        status: state.paid ? 'paid' : 'open', livemode: false, customer: sub.customer,
+        status: state.paid ? 'paid' : 'open', livemode: production, customer: sub.customer,
         parent: { subscription_details: { subscription: sub.id, metadata: sub.metadata } },
         currency: 'usd', amount_paid: state.amountPaid, subtotal: plan.cents,
         total: discount ? plan.cents / 2 : plan.cents,
@@ -109,36 +119,44 @@ function fixture(planKey = 'pro-month') {
     invoicePayments: { list: async ({ invoice }) => ({
       has_more: false,
       data: state.noCharge ? [] : [{
-        invoice, livemode: false, status: 'paid', currency: 'usd', amount_paid: state.amountPaid,
+        invoice, livemode: production, status: 'paid', currency: 'usd', amount_paid: state.amountPaid,
         payment: { type: 'payment_intent', payment_intent: 'pi_' + invoice },
       }],
     }) },
     paymentIntents: { retrieve: async () => ({
-      livemode: false, customer: state.customer, status: 'succeeded', currency: 'usd', amount_received: state.amountPaid,
+      livemode: production, customer: state.customer, status: 'succeeded', currency: 'usd', amount_received: state.amountPaid,
       latest_charge: {
-        livemode: false, paid: true, captured: true, disputed: state.disputed, refunded: state.refunded,
+        livemode: production, paid: true, captured: true, disputed: state.disputed, refunded: state.refunded,
         amount_captured: state.amountPaid, amount_refunded: state.refunded ? state.amountPaid : state.refundCents,
       },
     }) },
     billingPortal: {
       configurations: { retrieve: async () => ({
-        livemode: false, active: true,
+        livemode: production, active: true,
         features: { subscription_cancel: { enabled: true, mode: 'at_period_end' }, subscription_update: { enabled: false } },
       }) },
       sessions: { create: async params => {
         state.portalRequests.push(params);
-        return { livemode: false, customer: params.customer, url: 'https://billing.stripe.com/p/session/fixture' };
+        return { livemode: production, customer: params.customer, url: 'https://billing.stripe.com/p/session/fixture' };
       } },
     },
   };
 
   let now = timestamp;
-  const worker = createWorker({ client: () => client, clock: () => now * 1000 });
+  const worker = createWorker({
+    client: (key, requestedProduction) => {
+      assert.equal(requestedProduction, production);
+      assert.equal(key, production ? env.STRIPE_LIVE_KEY : env.STRIPE_TEST_KEY);
+      return client;
+    },
+    clock: () => now * 1000,
+    exchangeIdentity: async () => identity,
+  });
   const call = (path, { cookie, body, method = body ? 'POST' : 'GET', headers = {} } = {}) =>
-    worker.fetch(new Request(origin + path, {
+    worker.fetch(new Request(baseUrl + path, {
       method,
       headers: {
-        Origin: origin,
+        Origin: baseUrl,
         ...(body && { 'Content-Type': 'application/json' }),
         ...(cookie && { Cookie: cookie }),
         ...headers,
@@ -155,7 +173,7 @@ function fixture(planKey = 'pro-month') {
   };
 
   const hook = async (name, object, eventId, opts = {}) => {
-    const payload = JSON.stringify({ livemode: opts.live ?? false, id: eventId, type: name, data: { object: { livemode: false, ...object } } });
+    const payload = JSON.stringify({ livemode: opts.live ?? production, id: eventId, type: name, data: { object: { livemode: production, ...object } } });
     const signedAt = opts.at ?? now;
     const signature = createHmac('sha256', secret).update(`${signedAt}.${payload}`).digest('hex');
     return call('/api/webhook', {
@@ -166,8 +184,8 @@ function fixture(planKey = 'pro-month') {
 
   const subscribe = (member, invoice) => {
     const sub = {
-      id: 'sub_' + member, livemode: false, customer: 'cus_' + member,
-      metadata: { app: appName, member },
+      id: 'sub_' + member, livemode: production, customer: 'cus_' + member,
+      metadata: { app: testApp, member },
       latest_invoice: invoice,
       status: 'active',
       items: { data: [{ id: 'si_' + member, price: catalog[planKey], quantity: 1, current_period_end: now + 3600 }] },
@@ -177,7 +195,7 @@ function fixture(planKey = 'pro-month') {
     return sub;
   };
 
-  return { env, state, call, login, hook, subscribe, advance: seconds => { now += seconds; } };
+  return { env, state, call, login, hook, subscribe, setIdentity: value => { identity = value; }, advance: seconds => { now += seconds; } };
 }
 
 async function register(f, first, second = 'other') {
@@ -441,5 +459,104 @@ test('a settled annual holiday payment unlocks each tier and rejects unauthorize
     assert.equal(current.cancelAtPeriodEnd, true);
     f.advance(3600);
     assert.equal((await research()).status, 403);
+  }
+});
+
+
+test('production rejects sandbox credentials, authorization codes cannot be replayed, and checkout defaults to closed', async () => {
+  assert.throws(() => stripeClient('rk_test_fixture', true), /restricted live Stripe key/);
+  assert.throws(() => stripeClient('sk_live_fixture', true), /restricted live Stripe key/);
+  assert.ok(stripeClient('rk_live_fixture', true));
+
+  const f = fixture('pro-month', true);
+  assert.equal((await f.call('/api/login', { body: { token: tester } })).status, 404);
+  assert.equal((await f.hook('invoice.paid', { id: 'in_wrong_mode', livemode: false }, 'event_wrong_mode', { live: false })).status, 400);
+  const cookie = await productionLogin(f, 'production-closed', true);
+  assert.equal((await f.call('/api/status', { cookie })).status, 200);
+  assert.equal((await f.call('/api/checkout', { cookie, body: { plan: 'pro-month' } })).status, 503);
+  assert.equal((await f.call('/api/research', { cookie })).status, 403);
+});
+
+async function productionLogin(f, subject, checkReplay = false) {
+  const start = await f.call('/api/auth/start');
+  assert.equal(start.status, 303);
+  const authUrl = new URL(start.headers.get('Location'));
+  assert.equal(authUrl.origin, 'https://accounts.google.com');
+  assert.equal(authUrl.searchParams.get('code_challenge_method'), 'S256');
+  const state = authUrl.searchParams.get('state');
+  const stateCookie = start.headers.get('Set-Cookie').split(';')[0];
+  const callbackPath = '/api/auth/callback?code=fixture-code&state=' + state;
+  f.setIdentity({ sub: subject, nonce: authUrl.searchParams.get('nonce') });
+  assert.equal((await f.call(callbackPath)).headers.get('Location'), '/?sign_in=failed&reason=cookie_missing');
+  const callback = await f.call(callbackPath, { cookie: stateCookie });
+  assert.equal(callback.headers.get('Location'), '/');
+  const session = callback.headers.getSetCookie().find(value => value.startsWith('__Host-rr_session='));
+  assert.match(session, /HttpOnly; SameSite=Lax;.*; Secure/);
+  if (checkReplay) assert.equal((await f.call(callbackPath, { cookie: stateCookie })).headers.get('Location'), '/?sign_in=failed&reason=attempt_expired');
+  return session.split(';')[0];
+}
+
+test('Google exchange errors expose only allowlisted categories, never raw response data', async t => {
+  const env = { GOOGLE_CLIENT_ID: 'fixture-client-id', GOOGLE_CLIENT_SECRET: 'fixture-secret' };
+  for (const [googleError, expected] of [['invalid_client', 'client_rejected'], ['invalid_grant', 'code_rejected'], ['private-data', 'exchange_failed']]) {
+    const mock = t.mock.method(globalThis, 'fetch', async () => Response.json({ error: googleError, error_description: 'private-token-and-secret' }, { status: 400 }));
+    await assert.rejects(exchangeGoogleCode(env, 'https://members.example.test', 'private-code', 'private-verifier'), error => {
+      assert.equal(error.oauthReason, expected);
+      assert.doesNotMatch(error.message, /private/);
+      return true;
+    });
+    mock.mock.restore();
+  }
+});
+
+test('failed callbacks remain closed and never reflect arbitrary exception content', async () => {
+  for (const [category, expected] of [['client_rejected', 'client_rejected'], ['secret-in-error', 'exchange_failed']]) {
+    const f = fixture('pro-month', true);
+    const start = await f.call('/api/auth/start');
+    const authUrl = new URL(start.headers.get('Location'));
+    const stateCookie = start.headers.get('Set-Cookie').split(';')[0];
+    const request = new Request('https://members.example.test/api/auth/callback?code=private-code&state=' + authUrl.searchParams.get('state'), { headers: { Cookie: stateCookie } });
+    const response = await finishMemberSignIn(request, f.env, 'https://members.example.test', timestamp, async () => {
+      throw Object.assign(new Error('private-secret'), { oauthReason: category });
+    });
+    assert.equal(response.headers.get('Location'), '/?sign_in=failed&reason=' + expected);
+    assert.match(response.headers.get('Set-Cookie'), /Max-Age=0/);
+    assert.equal((await f.call('/api/status')).status, 401);
+  }
+});
+
+test('verified production payments unlock the appropriate edition for both tiers and only for the buyer', async () => {
+  for (const key of ['pro-year', 'premium-year']) {
+    const f = fixture(key, true);
+    const plan = plans[key];
+    const subject = 'paying-' + key;
+    const member = await hash('google:' + subject);
+    const cookie = await productionLogin(f, subject);
+    const other = await productionLogin(f, 'observer-' + key);
+    f.env.ENABLE_LIVE_CHECKOUT = 'true';
+    const edition = f.env.DB.prepare('INSERT OR IGNORE INTO research_editions VALUES (?, ?, ?, ?)');
+    await edition.bind('production-test', 'Weekday edition', 'Premium edition', timestamp).run();
+    await edition.bind('future-test', 'Future weekday edition', 'Future Premium edition', timestamp + 1000).run();
+    f.env.STRIPE_HOLIDAY_COUPON = f.state.coupon.id;
+    f.env.HOLIDAY_OFFER_STARTS = new Date((timestamp - 3600) * 1000).toISOString();
+    f.env.HOLIDAY_OFFER_ENDS = new Date((timestamp + 3600) * 1000).toISOString();
+    const response = await f.call('/api/checkout', { cookie, body: { plan: key, quotedCents: plan.cents / 2 } });
+    assert.equal(response.status, 200);
+    const [request] = f.state.sessions.values();
+    assert.equal(request.subscription_data.metadata.app, 'rebound-radar-billing');
+    assert.deepEqual(request.discounts, [{ coupon: f.state.coupon.id }]);
+    const sub = f.subscribe(member, 'in_prod_' + key);
+    Object.assign(sub.metadata, request.subscription_data.metadata);
+    f.state.billingReason = 'subscription_create';
+    f.state.discountCoupon = f.state.coupon;
+    f.state.amountPaid = plan.cents / 2;
+    assert.equal((await f.call('/api/research', { cookie })).status, 403);
+    assert.equal((await f.hook('invoice.paid', invoiceEvent(sub), 'event_prod_' + key)).status, 200);
+    assert.deepEqual(await (await f.call('/api/research', { cookie })).json(), {
+      tier: plan.tier,
+      weekdayResearch: 'Weekday edition',
+      aiResearch: plan.tier === 'premium' ? 'Premium edition' : null,
+    });
+    assert.equal((await f.call('/api/research', { cookie: other })).status, 403);
   }
 });
