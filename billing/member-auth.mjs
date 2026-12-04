@@ -14,8 +14,14 @@ export function oauthConfigured(env) {
 }
 
 function requireOAuth(env, origin) {
-  if (!oauthConfigured(env) || !origin.startsWith('https://')) {
-    throw new Error('Production sign-in is not configured');
+  if (!oauthConfigured(env)) {
+    const code = !env.GOOGLE_CLIENT_ID && !env.GOOGLE_CLIENT_SECRET
+      ? 'oauth_client_bindings_missing'
+      : !env.GOOGLE_CLIENT_ID ? 'oauth_client_id_missing' : 'oauth_client_secret_missing';
+    throw Object.assign(new Error('Production sign-in is not configured'), { code });
+  }
+  if (!origin.startsWith('https://')) {
+    throw Object.assign(new Error('Production sign-in requires HTTPS'), { code: 'oauth_origin_not_https' });
   }
 }
 
