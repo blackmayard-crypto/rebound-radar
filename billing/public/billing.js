@@ -5,6 +5,18 @@ const account = $('account');
 const params = new URLSearchParams(location.search);
 const checkoutReturn = params.get('checkout');
 const signInFailed = params.get('sign_in') === 'failed';
+const signInMessages = {
+  client_rejected: 'Google rejected the app credentials. The site owner needs to verify the client ID and secret. Reference: client_rejected.',
+  code_rejected: 'Google rejected this sign-in attempt. Start a fresh sign-in. Reference: code_rejected.',
+  exchange_failed: 'The server could not complete Google sign-in. Reference: exchange_failed.',
+  identity_invalid: 'The Google identity response could not be verified. Reference: identity_invalid.',
+  state_invalid: 'This sign-in link is invalid. Start a fresh sign-in. Reference: state_invalid.',
+  cookie_missing: 'The sign-in cookie was missing or did not match. Start and finish sign-in in the same browser. Reference: cookie_missing.',
+  attempt_expired: 'This sign-in attempt expired or was already used. Start a fresh sign-in. Reference: attempt_expired.',
+  google_denied: 'Google sign-in was not completed. Reference: google_denied.',
+};
+const signInMessage = Object.hasOwn(signInMessages, params.get('reason'))
+  ? signInMessages[params.get('reason')] : 'Sign-in failed. Try again.';
 if (checkoutReturn || signInFailed) history.replaceState(null, '', '/');
 let config;
 let busy = false;
@@ -73,7 +85,7 @@ async function refresh(returnState = null) {
     login.hidden = config.production;
     $('member-login').hidden = !config.production || !config.signInAvailable;
     status.textContent = config.production
-      ? (signInFailed ? 'Sign-in failed. Try again.' : config.signInAvailable ? 'Sign in to your membership.' : 'Member sign-in is not available yet.')
+      ? (signInFailed ? signInMessage : config.signInAvailable ? 'Sign in to your membership.' : 'Member sign-in is not available yet.')
       : 'Sign in with your sandbox access code.';
   }
 }

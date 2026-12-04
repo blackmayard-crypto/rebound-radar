@@ -8,6 +8,7 @@ import { hash } from '../access.mjs';
 import { plans } from '../catalog.mjs';
 import { stripeClient } from '../stripe.mjs';
 import { createWorker } from '../worker.mjs';
+import { exchangeGoogleCode, finishMemberSignIn } from '../member-auth.mjs';
 
 const origin = 'http://localhost:8787';
 const secret = 'whsec_local_suite';
@@ -486,14 +487,43 @@ async function productionLogin(f, subject, checkReplay = false) {
   const stateCookie = start.headers.get('Set-Cookie').split(';')[0];
   const callbackPath = '/api/auth/callback?code=fixture-code&state=' + state;
   f.setIdentity({ sub: subject, nonce: authUrl.searchParams.get('nonce') });
-  assert.equal((await f.call(callbackPath)).headers.get('Location'), '/?sign_in=failed');
+  assert.equal((await f.call(callbackPath)).headers.get('Location'), '/?sign_in=failed&reason=cookie_missing');
   const callback = await f.call(callbackPath, { cookie: stateCookie });
   assert.equal(callback.headers.get('Location'), '/');
   const session = callback.headers.getSetCookie().find(value => value.startsWith('__Host-rr_session='));
   assert.match(session, /HttpOnly; SameSite=Lax;.*; Secure/);
-  if (checkReplay) assert.equal((await f.call(callbackPath, { cookie: stateCookie })).headers.get('Location'), '/?sign_in=failed');
+  if (checkReplay) assert.equal((await f.call(callbackPath, { cookie: stateCookie })).headers.get('Location'), '/?sign_in=failed&reason=attempt_expired');
   return session.split(';')[0];
 }
+
+test('Google exchange errors expose only allowlisted categories, never raw response data', async t => {
+  const env = { GOOGLE_CLIENT_ID: 'fixture-client-id', GOOGLE_CLIENT_SECRET: 'fixture-secret' };
+  for (const [googleError, expected] of [['invalid_client', 'client_rejected'], ['invalid_grant', 'code_rejected'], ['private-data', 'exchange_failed']]) {
+    const mock = t.mock.method(globalThis, 'fetch', async () => Response.json({ error: googleError, error_description: 'private-token-and-secret' }, { status: 400 }));
+    await assert.rejects(exchangeGoogleCode(env, 'https://members.example.test', 'private-code', 'private-verifier'), error => {
+      assert.equal(error.oauthReason, expected);
+      assert.doesNotMatch(error.message, /private/);
+      return true;
+    });
+    mock.mock.restore();
+  }
+});
+
+test('failed callbacks remain closed and never reflect arbitrary exception content', async () => {
+  for (const [category, expected] of [['client_rejected', 'client_rejected'], ['secret-in-error', 'exchange_failed']]) {
+    const f = fixture('pro-month', true);
+    const start = await f.call('/api/auth/start');
+    const authUrl = new URL(start.headers.get('Location'));
+    const stateCookie = start.headers.get('Set-Cookie').split(';')[0];
+    const request = new Request('https://members.example.test/api/auth/callback?code=private-code&state=' + authUrl.searchParams.get('state'), { headers: { Cookie: stateCookie } });
+    const response = await finishMemberSignIn(request, f.env, 'https://members.example.test', timestamp, async () => {
+      throw Object.assign(new Error('private-secret'), { oauthReason: category });
+    });
+    assert.equal(response.headers.get('Location'), '/?sign_in=failed&reason=' + expected);
+    assert.match(response.headers.get('Set-Cookie'), /Max-Age=0/);
+    assert.equal((await f.call('/api/status')).status, 401);
+  }
+});
 
 test('verified production payments unlock the appropriate edition for both tiers and only for the buyer', async () => {
   for (const key of ['pro-year', 'premium-year']) {

@@ -54,7 +54,7 @@ export async function startMemberSignIn(env, origin, now) {
   return redirect(url.href, stateCookie(state));
 }
 
-async function exchangeGoogleCode(env, origin, code, verifier) {
+export async function exchangeGoogleCode(env, origin, code, verifier) {
   const response = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     body: new URLSearchParams({
@@ -64,7 +64,13 @@ async function exchangeGoogleCode(env, origin, code, verifier) {
     redirect: 'error',
     signal: AbortSignal.timeout(8000),
   });
-  if (!response.ok) throw new Error('Google rejected the authorization code');
+  if (!response.ok) {
+    // Never reflect Google's raw response: it can contain sensitive request data.
+    const body = await response.json().catch(() => ({}));
+    const reason = body.error === 'invalid_client' ? 'client_rejected'
+      : body.error === 'invalid_grant' ? 'code_rejected' : 'exchange_failed';
+    throw Object.assign(new Error('Google rejected the authorization code'), { oauthReason: reason });
+  }
   const body = await response.json();
   const { payload } = await jwtVerify(body.id_token, googleKeys, {
     issuer: ['https://accounts.google.com', 'accounts.google.com'],
@@ -83,19 +89,23 @@ export async function finishMemberSignIn(request, env, origin, now, exchange = e
   const code = url.searchParams.get('code');
   const state = url.searchParams.get('state');
   const cookie = request.headers.get('Cookie')?.split(/; */).find(part => part.startsWith(oauthCookie + '='));
-  const failed = () => redirect('/?sign_in=failed', stateCookie());
-  if (!code || !codePattern.test(state ?? '') || cookie !== oauthCookie + '=' + state) return failed();
+  const safeReasons = new Set(['client_rejected', 'code_rejected', 'exchange_failed', 'identity_invalid', 'state_invalid', 'cookie_missing', 'attempt_expired', 'google_denied']);
+  const failed = (reason = 'exchange_failed') => redirect('/?sign_in=failed&reason=' +
+    (safeReasons.has(reason) ? reason : 'exchange_failed'), stateCookie());
+  if (url.searchParams.has('error')) return failed('google_denied');
+  if (!code || !codePattern.test(state ?? '')) return failed('state_invalid');
+  if (cookie !== oauthCookie + '=' + state) return failed('cookie_missing');
   const attempt = await env.DB.prepare('DELETE FROM oauth_attempts WHERE state_hash = ? AND expires > ? RETURNING nonce, verifier')
     .bind(await hash(state), now).first();
-  if (!attempt) return failed();
+  if (!attempt) return failed('attempt_expired');
 
   let identity;
   try {
     identity = await exchange(env, origin, code, attempt.verifier);
-  } catch {
-    return failed();
+  } catch (error) {
+    return failed(error?.oauthReason ?? (error?.code?.startsWith('ERR_JWT') || error?.code?.startsWith('ERR_JWS') ? 'identity_invalid' : 'exchange_failed'));
   }
-  if (identity.nonce !== attempt.nonce || typeof identity.sub !== 'string' || !identity.sub) return failed();
+  if (!identity || identity.nonce !== attempt.nonce || typeof identity.sub !== 'string' || !identity.sub) return failed('identity_invalid');
   const member = await hash('google:' + identity.sub);
   const session = await createMemberSession(env.DB, member, now);
   return { session, clearedState: stateCookie() };
