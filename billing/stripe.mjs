@@ -1,4 +1,5 @@
 import Stripe from 'stripe';
+import { normalizedStripeKey } from './stripe-key.mjs';
 import { activeHolidayCoupon, holidayCents, holidayPercent, isProduction, plans, priceMatches, subscriptionEvents } from './catalog.mjs';
 
 const appName = env => isProduction(env) ? 'rebound-radar-billing' : 'rebound-radar-billing-sandbox';
@@ -14,6 +15,7 @@ export class RequestError extends Error {
 }
 
 export function stripeClient(key, production = false) {
+  key = normalizedStripeKey(key);
   const pattern = production ? /^rk_live_[A-Za-z0-9]+$/ : /^(?:sk|rk)_test_[A-Za-z0-9]+$/;
   if (!pattern.test(key ?? '')) {
     throw new RequestError(503, production ? 'A restricted live Stripe key is required.' : 'A Stripe sandbox key is required.');

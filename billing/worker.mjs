@@ -2,6 +2,7 @@ import { cookie, getMember, hash, sandboxOrigin, sessionToken, signIn } from './
 import { activeHolidayCoupon, holidayCents, isProduction, plans } from './catalog.mjs';
 import { finishMemberSignIn, oauthConfigured, startMemberSignIn } from './member-auth.mjs';
 import { emailConfigured, emailCookie, requestEmailSignIn, confirmEmailSignIn } from './email-auth.mjs';
+import { liveStripeKeyIssue } from './stripe-key.mjs';
 import { entitlement, handleWebhook, openPortal, RequestError, startCheckout, stripeClient } from './stripe.mjs';
 
 const NO_CACHE = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
@@ -68,7 +69,8 @@ function checkoutConfigurationIssues(env) {
   return [
     env.ENABLE_LIVE_CHECKOUT !== 'true' && 'live_checkout_disabled',
     !oauthConfigured(env) && 'google_sign_in_unconfigured',
-    !/^rk_live_[A-Za-z0-9]+$/.test(env.STRIPE_LIVE_KEY ?? '') && 'restricted_live_stripe_key_required',
+    liveStripeKeyIssue(env.STRIPE_LIVE_KEY) && 'restricted_live_stripe_key_required',
+    liveStripeKeyIssue(env.STRIPE_LIVE_KEY),
     !/^whsec_[A-Za-z0-9_]+$/.test(env.STRIPE_WEBHOOK_SECRET ?? '') && 'webhook_signing_secret_required',
     !/^bpc_[A-Za-z0-9]+$/.test(env.STRIPE_PORTAL_CONFIGURATION ?? '') && 'billing_portal_unconfigured',
     !Object.values(plans).every(plan => /^price_[A-Za-z0-9]+$/.test(env[plan.variable] ?? '')) && 'subscription_prices_unconfigured',
