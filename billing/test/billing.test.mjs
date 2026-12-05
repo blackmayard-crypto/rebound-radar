@@ -4,6 +4,7 @@ import { createHmac } from 'node:crypto';
 import { test, before, after } from 'node:test';
 import Stripe from 'stripe';
 import { getPlatformProxy } from 'wrangler';
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { hash } from '../access.mjs';
 import { plans } from '../catalog.mjs';
 import { stripeClient } from '../stripe.mjs';
@@ -506,6 +507,43 @@ test('Google exchange errors expose only allowlisted categories, never raw respo
       return true;
     });
     mock.mock.restore();
+  }
+});
+
+test('Google token exchange uses Workers-compatible manual redirects and rejects every redirect', async t => {
+  const env = { GOOGLE_CLIENT_ID: 'fixture-client-id', GOOGLE_CLIENT_SECRET: 'fixture-secret' };
+  for (const status of [301, 302, 303, 307, 308]) {
+    let requests = 0;
+    const mock = t.mock.method(globalThis, 'fetch', async (url, options) => {
+      requests++;
+      assert.equal(url, 'https://oauth2.googleapis.com/token');
+      assert.equal(options.redirect, 'manual');
+      return new Response(null, { status, headers: { Location: 'https://untrusted.example.test/' } });
+    });
+    await assert.rejects(exchangeGoogleCode(env, 'https://members.example.test', 'private-code', 'private-verifier'), error => error.oauthReason === 'exchange_failed');
+    assert.equal(requests, 1);
+    mock.mock.restore();
+  }
+});
+
+test('the deployed Workers compatibility date accepts manual redirect mode', async () => {
+  const runtime = new Miniflare(convertV4MiniflareOptions({
+    modules: true,
+    compatibilityDate: '2026-11-25',
+    script: `export default { fetch() {
+      let unsupportedModeRejected = false;
+      try { new Request('https://oauth2.googleapis.com/token', { redirect: 'error' }); }
+      catch { unsupportedModeRejected = true; }
+      const request = new Request('https://oauth2.googleapis.com/token', { redirect: 'manual' });
+      return Response.json({ unsupportedModeRejected, mode: request.redirect });
+    } };`,
+  }));
+  try {
+    assert.deepEqual(await (await runtime.dispatchFetch('https://unit.test/')).json(), {
+      unsupportedModeRejected: true, mode: 'manual',
+    });
+  } finally {
+    await runtime.dispose();
   }
 });
 

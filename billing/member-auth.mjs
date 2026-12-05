@@ -61,7 +61,9 @@ export async function exchangeGoogleCode(env, origin, code, verifier) {
       grant_type: 'authorization_code', code, code_verifier: verifier, client_id: env.GOOGLE_CLIENT_ID,
       client_secret: env.GOOGLE_CLIENT_SECRET, redirect_uri: origin + '/api/auth/callback',
     }),
-    redirect: 'error',
+    // Older Workers runtimes reject redirect:"error" before sending the request.
+    // Manual never follows redirects; the !response.ok check below rejects them.
+    redirect: 'manual',
     signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) {
