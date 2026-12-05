@@ -1,5 +1,5 @@
 {
-  "html_sha256": "b7fe92c9142afbd539f864954bb1e0b1d82fd7f1406ab0957e076bb0316af24c",
+  "html_sha256": "b7347eb7f286ddc002e26ef74ac22b82563cd983dae96e1aeb68cafbfa35546e",
   "pages_workflow": ".github/workflows/pages.yml",
   "demo_count": 12,
   "mode": "static_beta"
