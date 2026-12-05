@@ -598,3 +598,20 @@ test('verified production payments unlock the appropriate edition for both tiers
     assert.equal((await f.call('/api/research', { cookie: other })).status, 403);
   }
 });
+
+test('signed early fraud warnings hold only the affected payment and lifecycle replay cannot restore it', async () => {
+  const f = fixture();
+  const cookie = await register(f, 'fraud-warning-owner');
+  await f.call('/api/checkout', { cookie, body: { plan: 'pro-month' } });
+  const sub = f.subscribe('fraud-warning-owner', 'in_fraud_warning_check');
+  assert.equal((await f.hook('invoice.paid', invoiceEvent(sub), 'evt_fraud_paid')).status, 200);
+  assert.equal((await (await f.call('/api/status', { cookie })).json()).tier, 'pro');
+  const warning = { id: 'issfr_fixture', payment_intent: 'pi_in_fraud_warning_check', charge: 'ch_fixture' };
+  assert.equal((await f.hook('radar.early_fraud_warning.created', warning, 'evt_fraud_warning', { tamper: true })).status, 400);
+  assert.equal((await (await f.call('/api/status', { cookie })).json()).tier, 'pro');
+  assert.equal((await f.hook('radar.early_fraud_warning.created', warning, 'evt_fraud_warning')).status, 200);
+  assert.equal((await f.hook('radar.early_fraud_warning.created', warning, 'evt_fraud_warning')).status, 200);
+  assert.equal((await (await f.call('/api/status', { cookie })).json()).tier, 'free');
+  assert.equal((await f.hook('customer.subscription.updated', sub, 'evt_fraud_later_update')).status, 200);
+  assert.equal((await (await f.call('/api/status', { cookie })).json()).tier, 'free');
+});

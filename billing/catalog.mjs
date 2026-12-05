@@ -27,6 +27,7 @@ export const subscriptionEvents = [
   'charge.refunded',
   'charge.dispute.created',
   'charge.dispute.closed',
+  'radar.early_fraud_warning.created',
 ];
 
 export const isProduction = env => env.DEPLOYMENT_MODE === 'production';

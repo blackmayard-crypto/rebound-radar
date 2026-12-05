@@ -30,3 +30,6 @@ input { background: var(--bg); color: inherit; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 12px; margin: 20px 0; }
 .card { padding: 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+a { color: var(--mint); }
+.pilot, .disclosures { margin-top: 22px; }
+#weekday, #ai { white-space: pre-wrap; overflow-wrap: anywhere; }

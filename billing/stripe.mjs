@@ -217,6 +217,9 @@ async function stripePayment(stripe, env, sub, { plan, item }) {
     payment.amount_paid >= required && payment.payment?.type === 'payment_intent');
   const paymentId = id(settled?.payment.payment_intent);
   if (!paymentId) return null;
+  const hold = await env.DB.prepare('SELECT event_id FROM stripe_events WHERE event_id = ?')
+    .bind('rr_risk_hold:' + paymentId).first();
+  if (hold) return null;
   const intent = await stripe.paymentIntents.retrieve(paymentId, { expand: ['latest_charge'] });
   const charge = intent.latest_charge;
   if (intent.livemode !== isProduction(env) || id(intent.customer) !== id(sub.customer) ||
@@ -283,6 +286,22 @@ export async function handleWebhook(stripe, env, rawBody, signature, now) {
   if (duplicate) return;
 
   const statements = [];
+  if (event.type === 'radar.early_fraud_warning.created') {
+    const warning = event.data.object;
+    let paymentId = id(warning.payment_intent);
+    if (!paymentId) {
+      const chargeId = id(warning.charge);
+      if (!chargeId) throw new Error('Fraud warning has no payment reference');
+      const charge = await stripe.charges.retrieve(chargeId);
+      if (charge.livemode !== isProduction(env)) throw new Error('Fraud warning charge mode mismatch');
+      paymentId = id(charge.payment_intent);
+    }
+    if (!paymentId?.startsWith('pi_')) throw new Error('Fraud warning payment reference unavailable');
+    // Persistent payment-specific hold: later lifecycle events cannot silently
+    // restore access. Review the warning separately; never refund automatically.
+    statements.push(env.DB.prepare('INSERT OR IGNORE INTO stripe_events VALUES (?, ?, ?)')
+      .bind('rr_risk_hold:' + paymentId, 'rr.payment_risk_hold', now));
+  }
   const subId = eventSubscription(event, env);
   // Other lifecycle events are recorded. Every protected read evaluates current Stripe state,
   // so retries and out-of-order failures, cancellations and risk events cannot restore access.
