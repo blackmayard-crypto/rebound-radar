@@ -285,6 +285,22 @@ export async function handleWebhook(stripe, env, rawBody, signature, now) {
   const duplicate = await env.DB.prepare('SELECT event_id FROM stripe_events WHERE event_id = ?').bind(event.id).first();
   if (duplicate) return;
 
+  if (event.type === 'billing_portal.configuration.updated') {
+    if (event.data.object.id !== env.STRIPE_PORTAL_CONFIGURATION) return;
+    // A signed portal change is also a non-financial runtime readiness check.
+    // Use the Worker's own restricted key; never return Stripe data or secrets.
+    await portalConfiguration(stripe, env);
+    for (const plan of Object.values(plans)) {
+      const price = await stripe.prices.retrieve(env[plan.variable]);
+      if (!price?.active || !priceMatches(price, plan, env)) throw new Error('Configured price is not ready');
+    }
+    const coupon = activeHolidayCoupon(env, now);
+    if (coupon) {
+      const discount = await stripe.coupons.retrieve(coupon);
+      if (!discount.valid || !validHolidayCoupon(discount, coupon, env)) throw new Error('Configured holiday coupon is not ready');
+    }
+  }
+
   const statements = [];
   if (event.type === 'radar.early_fraud_warning.created') {
     const warning = event.data.object;

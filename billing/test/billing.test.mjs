@@ -621,6 +621,9 @@ test('portal configuration delivery verifies its signature, records once, and ne
   const cookie = await register(f, 'portal-delivery-check');
   const event = { id: 'bpc_fixture', object: 'billing_portal.configuration' };
   assert.equal((await f.hook('billing_portal.configuration.updated', event, 'evt_portal_delivery', { tamper: true })).status, 400);
+  f.state.prices['premium-year'].active = false;
+  assert.equal((await f.hook('billing_portal.configuration.updated', event, 'evt_portal_delivery')).status, 503);
+  f.state.prices['premium-year'].active = true;
   assert.equal((await f.hook('billing_portal.configuration.updated', event, 'evt_portal_delivery')).status, 200);
   assert.equal((await f.hook('billing_portal.configuration.updated', event, 'evt_portal_delivery')).status, 200);
   const recorded = await f.env.DB.prepare('SELECT count(*) AS total FROM stripe_events WHERE event_id = ?')
