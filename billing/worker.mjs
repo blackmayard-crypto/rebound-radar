@@ -1,6 +1,7 @@
 import { cookie, getMember, hash, sandboxOrigin, sessionToken, signIn } from './access.mjs';
 import { activeHolidayCoupon, holidayCents, isProduction, plans } from './catalog.mjs';
 import { finishMemberSignIn, oauthConfigured, startMemberSignIn } from './member-auth.mjs';
+import { emailConfigured, emailCookie, requestEmailSignIn, confirmEmailSignIn } from './email-auth.mjs';
 import { entitlement, handleWebhook, openPortal, RequestError, startCheckout, stripeClient } from './stripe.mjs';
 
 const NO_CACHE = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
@@ -9,6 +10,8 @@ const API = {
   '/api/auth/start': 'GET',
   '/api/auth/callback': 'GET',
   '/api/login': 'POST',
+  '/api/email/start': 'POST',
+  '/api/email/confirm': 'POST',
   '/api/logout': 'POST',
   '/api/status': 'GET',
   '/api/checkout': 'POST',
@@ -82,7 +85,7 @@ function publicPlans(env, member, status, now) {
   }));
 }
 
-export function createWorker({ client = stripeClient, clock = () => Date.now(), exchangeIdentity } = {}) {
+export function createWorker({ client = stripeClient, clock = () => Date.now(), exchangeIdentity, sendEmail } = {}) {
   return {
     async fetch(request, env) {
       const url = new URL(request.url);
@@ -102,6 +105,7 @@ export function createWorker({ client = stripeClient, clock = () => Date.now(), 
           return json({
             production,
             signInAvailable: !production || oauthConfigured(env),
+            emailSignInAvailable: production && emailConfigured(env),
             checkoutOpen: !production || await liveCheckoutOpen(env, now),
           });
         }
@@ -130,6 +134,24 @@ export function createWorker({ client = stripeClient, clock = () => Date.now(), 
         }
 
         const session = sessionToken(request, production);
+        if (url.pathname === '/api/email/start' || url.pathname === '/api/email/confirm') {
+          if (!production || !emailConfigured(env)) throw new RequestError(503, 'Email sign-in is not available yet. Please use Google.');
+          const current = await getMember(env.DB, env.TESTER_HASHES, session, now, true);
+          const body = await readJson(request);
+          if (url.pathname === '/api/email/start') {
+            const result = await requestEmailSignIn(request, env, origin, now, body.email, current?.member_id ?? null, sendEmail);
+            if (result.invalid) throw new RequestError(400, 'Enter a valid email address.');
+            return json({ message: 'If delivery is available, a sign-in link will arrive shortly. Check spam too. Open the link in this browser within 10 minutes.' }, 200, result.cookie ? { 'Set-Cookie': result.cookie } : {});
+          }
+          const next = await confirmEmailSignIn(request, env, body.token, now, current?.member_id ?? null);
+          if (!next) throw new RequestError(400, 'This link is invalid, expired, already used, or opened in a different browser. Request a new link. For an existing Google membership, sign in with Google first to link your email.');
+          if (session) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await hash(session)).run();
+          const headers = new Headers(NO_CACHE);
+          headers.append('Set-Cookie', cookie(next, origin, true));
+          headers.append('Set-Cookie', emailCookie(null));
+          headers.set('Content-Type', 'application/json');
+          return new Response(JSON.stringify({ signedIn: true }), { headers });
+        }
         if (url.pathname === '/api/login') {
           if (production) throw new RequestError(404, 'Unknown route.');
           const { token } = await readJson(request);

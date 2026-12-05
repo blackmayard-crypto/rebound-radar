@@ -33,3 +33,11 @@ input { background: var(--bg); color: inherit; }
 a { color: var(--mint); }
 .pilot, .disclosures { margin-top: 22px; }
 #weekday, #ai { white-space: pre-wrap; overflow-wrap: anywhere; }
+.holiday-offer { margin: 22px 0; padding: 24px 20px; border: 2px solid #4ecb97; border-radius: 14px; background: var(--mint); color: #10271e; text-align: center; }
+.holiday-offer .offer-eyebrow { margin: 0 0 10px; font-size: 11px; font-weight: 800; letter-spacing: .1em; }
+.holiday-offer h2 { font-size: clamp(40px, 9vw, 66px); line-height: 1.05; font-weight: 900; letter-spacing: -.04em; }
+.holiday-offer h2 span { display: block; font-size: clamp(24px, 5vw, 34px); letter-spacing: -.02em; }
+.holiday-offer .offer-prices { margin-top: 16px; font-size: clamp(17px, 3vw, 23px); font-weight: 750; }
+.holiday-offer s { opacity: .65; font-size: .8em; }
+.holiday-offer .offer-cta { margin: 8px 0; background: #10271e; color: #fff; border-color: #10271e; font-weight: 750; padding: 11px 22px; }
+.holiday-offer .offer-terms { max-width: 680px; margin: 8px auto 0; font-size: 12px; line-height: 1.6; }

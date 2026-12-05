@@ -15,6 +15,14 @@
   <main>
     <p class="eyebrow" id="sandbox-label" hidden>STRIPE SANDBOX</p>
     <h1>Research subscriptions</h1>
+    <section id="holiday-offer" class="holiday-offer" aria-labelledby="holiday-title" hidden>
+      <p class="offer-eyebrow">HOLIDAY ANNUAL OFFER · ENDS DECEMBER 31, 2026 ET</p>
+      <h2 id="holiday-title">50% OFF <span>your first year</span></h2>
+      <p class="offer-prices">Pro <s>$99</s> $49.50 · Premium <s>$199</s> $99.50</p>
+      <p>First-year annual prices in USD. New annual members only.</p>
+      <a id="holiday-cta" class="btn offer-cta" href="/api/auth/start">Sign in to get 50% off</a>
+      <p class="offer-terms">Renews automatically at $99/year for Pro or $199/year for Premium unless canceled before renewal. Monthly plans are not discounted.</p>
+    </section>
     <section class="card pilot" aria-labelledby="pilot-title">
       <h2 id="pilot-title">3R editorial research pilot</h2>
       <p>Pro includes dated, source-linked company research editions. Premium includes the Pro edition plus expanded AI-industry analysis. Read editions in your member account.</p>
@@ -23,7 +31,22 @@
     </section>
     <p class="muted" id="sandbox-note" hidden>Use Stripe test cards. This preview uses billing fixtures and does not include stock rankings or research editions.</p>
     <p id="status" role="status" aria-live="polite">Checking your session…</p>
-    <a class="btn primary" id="member-login" href="/api/auth/start" hidden>Sign in with Google</a>
+    <a class="btn primary" id="member-login" href="/api/auth/start" hidden>Sign up or sign in with Google</a>
+    <section id="email-access" class="card" aria-labelledby="email-title" hidden>
+      <h2 id="email-title">Register or sign in with any email</h2>
+      <p>No Google Account or password needed. Verify your email with a secure one-time link. Registration is free; payment requires a separate checkout confirmation.</p>
+      <p id="email-link-note" hidden>Already signed in? Verify an email here to add email sign-in to this same account. Existing Google members should sign in with Google first so their paid access stays linked.</p>
+      <form id="email-login">
+        <label for="email-address">Email address</label>
+        <input id="email-address" name="email" type="email" autocomplete="email" maxlength="254" required>
+        <button class="btn primary" type="submit">Send secure sign-in link</button>
+      </form>
+      <div id="email-confirm" hidden>
+        <p>Confirm the email sign-in you requested in this browser.</p>
+        <button class="btn primary" id="confirm-email" type="button">Confirm email sign-in</button>
+      </div>
+      <p id="email-message" role="status" aria-live="polite"></p>
+    </section>
     <form id="login" hidden>
       <label for="token">Sandbox access code</label>
       <input id="token" name="token" type="password" autocomplete="off" required>
@@ -52,6 +75,7 @@
     <section id="privacy" class="card disclosures" aria-labelledby="privacy-title">
       <h2 id="privacy-title">Privacy and support</h2>
       <p>Google is used to verify account identity. The membership application requests the OpenID scope and stores a hashed account identifier rather than your Google password. Secure session cookies support sign-in; sessions expire after eight hours.</p>
+      <p>Optional email sign-in uses Resend to deliver a one-time verification link. Your email address and login message are processed by Resend for delivery; the membership database stores an email-derived identifier, not your email password. Links expire after 10 minutes, work once, and must be confirmed in the requesting browser. Rate limits use hashed address and network identifiers. Adding email sign-in does not subscribe you to marketing or activate paid access.</p>
       <p>Cloudflare hosts the membership service and database. We store account and Stripe customer identifiers, checkout reservations, payment-verification and fraud-review records, and research editions. Stripe processes payment details and manages billing. Card numbers are not stored in the membership database. Google, Stripe, and Cloudflare process information under their respective privacy policies.</p>
       <p>The free newsletter is separate; a paid membership does not automatically subscribe you to marketing email. Use the unsubscribe link in newsletter emails to stop those messages. For account, privacy, correction, deletion, refund, or support requests, reply to a Rebound Radar newsletter or use the publisher contact details on your Stripe receipt. Billing records may need to be retained for accounting, fraud prevention, and legal obligations.</p>
       <p><a href="https://policies.google.com/privacy" rel="noopener noreferrer">Google privacy</a> · <a href="https://stripe.com/privacy" rel="noopener noreferrer">Stripe privacy</a> · <a href="https://www.cloudflare.com/privacypolicy/" rel="noopener noreferrer">Cloudflare privacy</a></p>

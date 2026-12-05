@@ -22,7 +22,7 @@ let platform;
 
 before(async () => {
   platform = await getPlatformProxy({ configPath: 'wrangler.jsonc', persist: false });
-  for (const migration of ['0001_sandbox.sql', '0002_holiday_checkout.sql', '0003_production_members.sql']) {
+  for (const migration of ['0001_sandbox.sql', '0002_holiday_checkout.sql', '0003_production_members.sql', '0004_email_sign_in.sql']) {
     const schema = await readFile(new URL('../migrations/' + migration, import.meta.url), 'utf8');
     await platform.env.DB.batch(schema.split(';').filter(sql => sql.trim()).map(sql => platform.env.DB.prepare(sql)));
   }
@@ -581,7 +581,7 @@ test('verified production payments unlock the appropriate edition for both tiers
     const response = await f.call('/api/checkout', { cookie, body: { plan: key, quotedCents: plan.cents / 2 } });
     assert.equal(response.status, 200);
     const config = await (await f.call('/api/config')).json();
-    assert.deepEqual(config, { production: true, signInAvailable: true, checkoutOpen: true });
+    assert.deepEqual(config, { production: true, signInAvailable: true, emailSignInAvailable: false, checkoutOpen: true });
     const [request] = f.state.sessions.values();
     assert.equal(request.subscription_data.metadata.app, 'rebound-radar-billing');
     assert.deepEqual(request.discounts, [{ coupon: f.state.coupon.id }]);

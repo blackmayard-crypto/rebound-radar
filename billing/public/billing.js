@@ -3,6 +3,8 @@ const status = $('status');
 const login = $('login');
 const account = $('account');
 const params = new URLSearchParams(location.search);
+let emailToken = new URLSearchParams(location.hash.slice(1)).get('email_token');
+if (emailToken) history.replaceState(null, '', '/');
 const checkoutReturn = params.get('checkout');
 const signInFailed = params.get('sign_in') === 'failed';
 const signInMessages = {
@@ -60,6 +62,9 @@ async function refresh(returnState = null) {
     login.hidden = true;
     $('member-login').hidden = true;
     account.hidden = false;
+    $('email-link-note').hidden = false;
+    $('holiday-cta').href = '#plans';
+    $('holiday-cta').textContent = 'Choose an annual plan';
     $('manage').hidden = !current.hasBillingAccount;
     const canSubscribe = current.checkoutOpen && ['none', 'canceled', 'incomplete_expired'].includes(current.status);
     $('plans').replaceChildren(...current.plans.map(plan => card(plan, canSubscribe)));
@@ -82,6 +87,9 @@ async function refresh(returnState = null) {
   } catch (error) {
     if (error.status !== 401) throw error;
     account.hidden = true;
+    $('email-link-note').hidden = true;
+    $('holiday-cta').href = '/api/auth/start';
+    $('holiday-cta').textContent = 'Sign in to get 50% off';
     login.hidden = config.production;
     $('member-login').hidden = !config.production || !config.signInAvailable;
     status.textContent = config.production
@@ -120,8 +128,28 @@ $('logout').addEventListener('click', () => action(async () => {
   await refresh();
 }));
 $('refresh').addEventListener('click', () => action(() => refresh()));
+$('email-login').addEventListener('submit', event => {
+  event.preventDefault();
+  action(async () => {
+    const result = await api('email/start', { email: $('email-address').value });
+    $('email-message').textContent = result.message;
+    $('email-login').reset();
+  });
+});
+$('confirm-email').addEventListener('click', () => action(async () => {
+  await api('email/confirm', { token: emailToken });
+  emailToken = null;
+  $('email-confirm').hidden = true;
+  $('email-message').textContent = 'Email verified. You’re signed in.';
+  await refresh();
+}));
 action(async () => {
   config = await api('config');
+  $('email-access').hidden = !config.emailSignInAvailable;
+  $('email-confirm').hidden = !emailToken || !config.emailSignInAvailable;
+  const offerNow = Date.now();
+  $('holiday-offer').hidden = !config.production || !config.checkoutOpen ||
+    offerNow < Date.parse('2026-12-01T00:00:00-05:00') || offerNow >= Date.parse('2027-01-01T00:00:00-05:00');
   $('sandbox-label').hidden = config.production;
   $('sandbox-note').hidden = config.production;
   await refresh(checkoutReturn);
