@@ -615,3 +615,16 @@ test('signed early fraud warnings hold only the affected payment and lifecycle r
   assert.equal((await f.hook('customer.subscription.updated', sub, 'evt_fraud_later_update')).status, 200);
   assert.equal((await (await f.call('/api/status', { cookie })).json()).tier, 'free');
 });
+
+test('portal configuration delivery verifies its signature, records once, and never grants paid access', async () => {
+  const f = fixture();
+  const cookie = await register(f, 'portal-delivery-check');
+  const event = { id: 'bpc_fixture', object: 'billing_portal.configuration' };
+  assert.equal((await f.hook('billing_portal.configuration.updated', event, 'evt_portal_delivery', { tamper: true })).status, 400);
+  assert.equal((await f.hook('billing_portal.configuration.updated', event, 'evt_portal_delivery')).status, 200);
+  assert.equal((await f.hook('billing_portal.configuration.updated', event, 'evt_portal_delivery')).status, 200);
+  const recorded = await f.env.DB.prepare('SELECT count(*) AS total FROM stripe_events WHERE event_id = ?')
+    .bind('evt_portal_delivery').first();
+  assert.equal(recorded.total, 1);
+  assert.equal((await (await f.call('/api/status', { cookie })).json()).tier, 'free');
+});

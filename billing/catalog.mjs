@@ -28,6 +28,7 @@ export const subscriptionEvents = [
   'charge.dispute.created',
   'charge.dispute.closed',
   'radar.early_fraud_warning.created',
+  'billing_portal.configuration.updated',
 ];
 
 export const isProduction = env => env.DEPLOYMENT_MODE === 'production';
