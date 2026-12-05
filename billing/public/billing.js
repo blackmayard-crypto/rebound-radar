@@ -85,7 +85,9 @@ async function refresh(returnState = null) {
     login.hidden = config.production;
     $('member-login').hidden = !config.production || !config.signInAvailable;
     status.textContent = config.production
-      ? (signInFailed ? signInMessage : config.signInAvailable ? 'Sign in to your membership.' : 'Member sign-in is not available yet.')
+      ? (signInFailed ? signInMessage : config.signInAvailable
+        ? config.checkoutOpen ? 'Paid editorial subscriptions are open. Sign in to choose a plan.' : 'Sign in to your membership. New subscriptions are not available yet.'
+        : 'Member sign-in is not available yet.')
       : 'Sign in with your sandbox access code.';
   }
 }

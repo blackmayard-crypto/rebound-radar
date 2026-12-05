@@ -580,6 +580,8 @@ test('verified production payments unlock the appropriate edition for both tiers
     f.env.HOLIDAY_OFFER_ENDS = new Date((timestamp + 3600) * 1000).toISOString();
     const response = await f.call('/api/checkout', { cookie, body: { plan: key, quotedCents: plan.cents / 2 } });
     assert.equal(response.status, 200);
+    const config = await (await f.call('/api/config')).json();
+    assert.deepEqual(config, { production: true, signInAvailable: true, checkoutOpen: true });
     const [request] = f.state.sessions.values();
     assert.equal(request.subscription_data.metadata.app, 'rebound-radar-billing');
     assert.deepEqual(request.discounts, [{ coupon: f.state.coupon.id }]);

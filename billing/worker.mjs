@@ -99,7 +99,11 @@ export function createWorker({ client = stripeClient, clock = () => Date.now(), 
         const now = Math.floor(clock() / 1000);
 
         if (url.pathname === '/api/config') {
-          return json({ production, signInAvailable: !production || oauthConfigured(env) });
+          return json({
+            production,
+            signInAvailable: !production || oauthConfigured(env),
+            checkoutOpen: !production || await liveCheckoutOpen(env, now),
+          });
         }
         if (url.pathname === '/api/auth/start' || url.pathname === '/api/auth/callback') {
           if (!production) throw new RequestError(404, 'Unknown route.');
