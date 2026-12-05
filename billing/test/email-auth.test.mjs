@@ -88,6 +88,8 @@ test('HTTP endpoints require same-origin JSON POST; feature remains disabled wit
   const disabled = { ...runtime, ENABLE_EMAIL_SIGN_IN: 'false' };
   const config = await (await worker.fetch(new Request(origin + '/api/config'), disabled)).json();
   assert.equal(config.emailSignInAvailable, false);
+  assert.ok(config.checkoutConfigurationIssues.includes('restricted_live_stripe_key_required'));
+  assert.equal(JSON.stringify(config).includes(env.RESEND_API_KEY), false);
 });
 test('network and daily caps fail closed without sending more messages', async () => {
   const day = now + 86400;

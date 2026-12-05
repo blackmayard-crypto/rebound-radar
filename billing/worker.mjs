@@ -64,13 +64,19 @@ async function latestEdition(env, now) {
   `).bind(now).first();
 }
 
+function checkoutConfigurationIssues(env) {
+  return [
+    env.ENABLE_LIVE_CHECKOUT !== 'true' && 'live_checkout_disabled',
+    !oauthConfigured(env) && 'google_sign_in_unconfigured',
+    !/^rk_live_[A-Za-z0-9]+$/.test(env.STRIPE_LIVE_KEY ?? '') && 'restricted_live_stripe_key_required',
+    !/^whsec_[A-Za-z0-9_]+$/.test(env.STRIPE_WEBHOOK_SECRET ?? '') && 'webhook_signing_secret_required',
+    !/^bpc_[A-Za-z0-9]+$/.test(env.STRIPE_PORTAL_CONFIGURATION ?? '') && 'billing_portal_unconfigured',
+    !Object.values(plans).every(plan => /^price_[A-Za-z0-9]+$/.test(env[plan.variable] ?? '')) && 'subscription_prices_unconfigured',
+  ].filter(Boolean);
+}
+
 async function liveCheckoutOpen(env, now) {
-  return env.ENABLE_LIVE_CHECKOUT === 'true' && oauthConfigured(env) &&
-    /^rk_live_[A-Za-z0-9]+$/.test(env.STRIPE_LIVE_KEY ?? '') &&
-    /^whsec_[A-Za-z0-9_]+$/.test(env.STRIPE_WEBHOOK_SECRET ?? '') &&
-    /^bpc_[A-Za-z0-9]+$/.test(env.STRIPE_PORTAL_CONFIGURATION ?? '') &&
-    Object.values(plans).every(plan => /^price_[A-Za-z0-9]+$/.test(env[plan.variable] ?? '')) &&
-    Boolean(await latestEdition(env, now));
+  return checkoutConfigurationIssues(env).length === 0 && Boolean(await latestEdition(env, now));
 }
 
 function publicPlans(env, member, status, now) {
@@ -102,11 +108,14 @@ export function createWorker({ client = stripeClient, clock = () => Date.now(), 
         const now = Math.floor(clock() / 1000);
 
         if (url.pathname === '/api/config') {
+          const checkoutOpen = !production || await liveCheckoutOpen(env, now);
+          const issues = production && !checkoutOpen ? checkoutConfigurationIssues(env) : [];
           return json({
             production,
             signInAvailable: !production || oauthConfigured(env),
             emailSignInAvailable: production && emailConfigured(env),
-            checkoutOpen: !production || await liveCheckoutOpen(env, now),
+            checkoutOpen,
+            ...(!checkoutOpen && { checkoutConfigurationIssues: issues.length ? issues : ['research_edition_unavailable'] }),
           });
         }
         if (url.pathname === '/api/auth/start' || url.pathname === '/api/auth/callback') {
