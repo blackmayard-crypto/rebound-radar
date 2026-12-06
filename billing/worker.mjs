@@ -1,5 +1,5 @@
 import { cookie, getMember, hash, sandboxOrigin, sessionToken, signIn } from './access.mjs';
-import { activeHolidayCoupon, holidayCents, isProduction, plans } from './catalog.mjs';
+import { activePlanCoupon, holidayCents, isProduction, monthlyIntroOpen, plans } from './catalog.mjs';
 import { finishMemberSignIn, oauthConfigured, startMemberSignIn } from './member-auth.mjs';
 import { emailConfigured, emailCookie, normalizeEmail, requestEmailSignIn, confirmEmailSignIn } from './email-auth.mjs';
 import { normalizedPassword, signInWithPassword } from './passwords.mjs';
@@ -84,15 +84,18 @@ async function liveCheckoutOpen(env, now) {
 }
 
 function publicPlans(env, member, status, now) {
-  const coupon = status === 'none' ? activeHolidayCoupon(env, now) : null;
   const pending = member.checkout_expires > now;
 
-  return Object.entries(plans).map(([key, plan]) => ({
-    key, name: plan.name, interval: plan.interval, cents: plan.cents,
-    firstYearCents: plan.interval === 'year' &&
-      (pending ? member.checkout_plan === key && member.checkout_coupon : coupon) ? holidayCents(plan) : null,
-    configured: /^price_[a-zA-Z0-9]+$/.test(env[plan.variable] ?? ''),
-  }));
+  return Object.entries(plans).map(([key, plan]) => {
+    const coupon = pending && member.checkout_plan === key ? member.checkout_coupon :
+      status === 'none' ? activePlanCoupon(plan, env, now) : null;
+    return {
+      key, name: plan.name, interval: plan.interval, cents: plan.cents,
+      firstYearCents: coupon && plan.interval === 'year' ? holidayCents(plan) : null,
+      ...(coupon && plan.introCoupon && { introMonthlyCents: plan.introCents }),
+      configured: /^price_[a-zA-Z0-9]+$/.test(env[plan.variable] ?? ''),
+    };
+  });
 }
 
 export function createWorker({ client = stripeClient, clock = () => Date.now(), exchangeIdentity, sendEmail } = {}) {
@@ -120,6 +123,7 @@ export function createWorker({ client = stripeClient, clock = () => Date.now(), 
             signInAvailable: !production || oauthConfigured(env),
             emailSignInAvailable: production && emailConfigured(env),
             ...(passwordAvailable && { passwordSignInAvailable: true }),
+            ...(checkoutOpen && monthlyIntroOpen(env) && { monthlyIntroOpen: true }),
             checkoutOpen,
             ...(!checkoutOpen && { checkoutConfigurationIssues: issues.length ? issues : ['research_edition_unavailable'] }),
           });

@@ -67,7 +67,9 @@ function fixture(planKey = 'pro-month', production = false) {
     refundCents: 0,
     billingReason: 'subscription_cycle',
     coupon: { id: 'rr_holiday_fixture', livemode: production, valid: true, percent_off: 50, duration: 'once' },
+    introCoupons: {},
     discountCoupon: null,
+    discountEnd: null,
     failure: false,
     refunded: false,
     disputed: false,
@@ -80,13 +82,15 @@ function fixture(planKey = 'pro-month', production = false) {
     webhooks: sdk.webhooks,
     customers: { create: async ({ metadata }) => ({ livemode: production, id: 'cus_' + metadata.member }) },
     prices: { retrieve: async id => Object.values(catalog).find(price => price.id === id) },
-    coupons: { retrieve: async () => state.coupon },
+    coupons: { retrieve: async id => state.introCoupons[id] ?? state.coupon },
     checkout: { sessions: { create: async (params, { idempotencyKey }) => {
       if (!state.sessions.has(idempotencyKey)) state.sessions.set(idempotencyKey, params);
+      const coupon = params.discounts?.[0]?.coupon;
+      const discount = coupon ? (state.introCoupons[coupon]?.amount_off ?? plan.cents / 2) : 0;
       return {
         livemode: production, customer: params.customer, status: 'open', url: 'https://checkout.stripe.com/c/pay/fixture',
-        currency: 'usd', amount_total: params.discounts ? plan.cents / 2 : plan.cents,
-        total_details: { amount_discount: params.discounts ? plan.cents / 2 : 0 },
+        currency: 'usd', amount_total: plan.cents - discount,
+        total_details: { amount_discount: discount },
       };
     } } },
     subscriptions: {
@@ -101,20 +105,22 @@ function fixture(planKey = 'pro-month', production = false) {
       const item = sub.items.data[0];
       const discount = state.discountCoupon && {
         id: 'di_holiday_fixture', customer: sub.customer, subscription: sub.id,
+        end: state.discountEnd,
         source: { type: 'coupon', coupon: state.discountCoupon },
       };
+      const amountOff = discount ? (state.discountCoupon.amount_off ?? plan.cents / 2) : 0;
       return {
         status: state.paid ? 'paid' : 'open', livemode: production, customer: sub.customer,
         parent: { subscription_details: { subscription: sub.id, metadata: sub.metadata } },
         currency: 'usd', amount_paid: state.amountPaid, subtotal: plan.cents,
-        total: discount ? plan.cents / 2 : plan.cents,
+        total: plan.cents - amountOff,
         discounts: discount ? [discount] : [],
-        total_discount_amounts: discount ? [{ discount: discount.id, amount: plan.cents / 2 }] : [],
+        total_discount_amounts: discount ? [{ discount: discount.id, amount: amountOff }] : [],
         billing_reason: state.billingReason,
         lines: { has_more: false, data: [{
           parent: { subscription_item_details: { subscription_item: item.id } },
           pricing: { price_details: { price: state.wrongLine ? 'price_other' : item.price.id } },
-          period: { end: item.current_period_end },
+          period: { start: item.current_period_start, end: item.current_period_end },
         }] },
       };
     } },
@@ -411,6 +417,75 @@ test('reserves only server-approved annual holiday prices and preserves a quote 
   assert.equal((await checkout('pro-year', 4950, late)).status, 409);
   assert.equal((await checkout('pro-year', 9900, late)).status, 200);
   assert.equal([...f.state.sessions.values()][1].discounts, undefined);
+});
+
+test('monthly introductory checkouts verify three discounted invoices and the regular fourth payment', async () => {
+  const month = 30 * 86400;
+  for (const key of ['pro-month', 'premium-month']) {
+    const f = fixture(key);
+    const plan = plans[key];
+    const member = `intro-${key}`;
+    let cookie = await register(f, member);
+    for (const monthly of [plans['pro-month'], plans['premium-month']]) {
+      const id = `rr-intro-${monthly.tier}`;
+      f.env[monthly.introCoupon] = id;
+      f.state.introCoupons[id] = { id, livemode: false, valid: true, currency: 'usd', duration: 'repeating',
+        duration_in_months: 3, amount_off: monthly.cents - monthly.introCents };
+    }
+    f.env.STRIPE_HOLIDAY_COUPON = f.state.coupon.id;
+    f.env.HOLIDAY_OFFER_STARTS = new Date((timestamp - 60) * 1000).toISOString();
+    f.env.HOLIDAY_OFFER_ENDS = new Date((timestamp + 60) * 1000).toISOString();
+    const status = async () => (await f.call('/api/status', { cookie })).json();
+    const checkout = quotedCents => f.call('/api/checkout', { cookie, body: { plan: key, quotedCents } });
+    assert.equal((await status()).plans.find(p => p.key === key).introMonthlyCents, undefined);
+    f.env.ENABLE_MONTHLY_INTRO = 'true';
+    assert.equal((await status()).plans.find(p => p.key === key).introMonthlyCents, plan.introCents);
+    assert.equal((await status()).plans.find(p => p.key === 'pro-year').firstYearCents, 4950);
+    assert.equal((await checkout(plan.cents)).status, 409);
+    const couponId = f.env[plan.introCoupon];
+    const coupon = f.state.introCoupons[couponId];
+    coupon.duration_in_months = 2;
+    assert.equal((await checkout(plan.introCents)).status, 503);
+    coupon.duration_in_months = 3;
+    assert.equal((await checkout(plan.introCents)).status, 200);
+    const [request] = f.state.sessions.values();
+    assert.deepEqual(request.discounts, [{ coupon: couponId }]);
+    assert.match(request.custom_text.submit.message, /first 3 months, then \$\d+\.99 per month/);
+    assert.equal(request.subscription_data.metadata.monthly_intro_coupon, couponId);
+
+    const sub = f.subscribe(member, `in_intro-${key}-1`);
+    Object.assign(sub.metadata, request.subscription_data.metadata);
+    f.state.discountEnd = timestamp + 3 * month;
+    for (let cycle = 1; cycle <= 4; cycle++) {
+      const introPeriod = cycle <= 3;
+      sub.items.data[0].current_period_start = timestamp + (cycle - 1) * month;
+      sub.items.data[0].current_period_end = timestamp + cycle * month;
+      sub.latest_invoice = `in_intro-${key}-${cycle}`;
+      f.state.billingReason = cycle === 1 ? 'subscription_create' : 'subscription_cycle';
+      f.state.discountCoupon = introPeriod ? coupon : null;
+      f.state.amountPaid = introPeriod ? plan.introCents : plan.cents;
+      assert.equal((await status()).tier, 'free');
+      if (cycle === 4) {
+        f.state.discountCoupon = coupon;
+        f.state.amountPaid = plan.introCents;
+        await f.hook('invoice.paid', invoiceEvent(sub), `evt_intro-${key}-expired`);
+        assert.equal((await status()).tier, 'free');
+        f.state.discountCoupon = null;
+        f.state.amountPaid = plan.cents;
+      }
+      assert.equal((await f.hook('invoice.paid', invoiceEvent(sub), `evt_intro-${key}-${cycle}`)).status, 200);
+      assert.equal((await status()).tier, plan.tier);
+      // Prior introductory subscriptions retain access if the offer closes to new members.
+      f.env.ENABLE_MONTHLY_INTRO = 'false';
+      f.advance(month);
+      cookie = await f.login(tester);
+    }
+    sub.status = 'canceled';
+    f.env.ENABLE_MONTHLY_INTRO = 'true';
+    assert.equal((await status()).plans.find(p => p.key === key).introMonthlyCents, undefined);
+    assert.equal((await checkout(plan.introCents)).status, 409);
+    assert.equal((await checkout(plan.cents)).status, 200);
+  }
 });
 
 test('a settled annual holiday payment unlocks each tier and rejects unauthorized discounts', async () => {

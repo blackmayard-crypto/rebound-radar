@@ -43,15 +43,20 @@ function card(plan, canSubscribe) {
   name.textContent = plan.name;
   const price = document.createElement('p');
   const money = cents => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(cents / 100);
-  price.textContent = plan.firstYearCents === null ? `${money(plan.cents)} / ${plan.interval}` :
-    `${money(plan.firstYearCents)} for the first year (50% off). Renews automatically at ${money(plan.cents)} per year unless you cancel before renewal in the billing portal.`;
+  if (plan.introMonthlyCents != null) {
+    price.textContent = `${money(plan.introMonthlyCents)}/month for the first three months, then ${money(plan.cents)}/month automatically unless canceled before renewal.`;
+  } else if (plan.firstYearCents != null) {
+    price.textContent = `${money(plan.firstYearCents)} for the first year (50% off). Renews automatically at ${money(plan.cents)} per year unless you cancel before renewal in the billing portal.`;
+  } else {
+    price.textContent = `${money(plan.cents)} / ${plan.interval}`;
+  }
   const button = document.createElement('button');
   button.className = 'btn primary';
   button.textContent = plan.configured ? `${config.production ? 'Subscribe to' : 'Test'} ${plan.name} ${plan.interval === 'month' ? 'monthly' : 'annual'}` :
     'Price pending';
   button.disabled = !plan.configured || !canSubscribe;
   button.addEventListener('click', () => action(async () => {
-    location.assign((await api('checkout', { plan: plan.key, quotedCents: plan.firstYearCents ?? plan.cents })).url);
+    location.assign((await api('checkout', { plan: plan.key, quotedCents: plan.introMonthlyCents ?? plan.firstYearCents ?? plan.cents })).url);
   }));
   element.append(name, price, button);
   return element;
@@ -225,6 +230,7 @@ $('email-confirm').addEventListener('submit', event => {
 });
 action(async () => {
   config = await api('config');
+  $('monthly-intro').hidden = !config.production || !config.monthlyIntroOpen;
   $('email-access').hidden = !config.emailSignInAvailable;
   $('email-confirm').hidden = !emailToken || !config.emailSignInAvailable;
   $('magic-intro').hidden = Boolean(config.passwordSignInAvailable || emailToken);
