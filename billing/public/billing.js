@@ -134,6 +134,17 @@ $('logout').addEventListener('click', () => action(async () => {
   await refresh();
 }));
 $('refresh').addEventListener('click', () => action(() => refresh()));
+for (const toggle of document.querySelectorAll('[data-password-label]')) {
+  const input = $(toggle.getAttribute('aria-controls'));
+  const setVisible = visible => {
+    input.type = visible ? 'text' : 'password';
+    toggle.textContent = visible ? 'Hide' : 'Show';
+    toggle.setAttribute('aria-label', `${toggle.textContent} ${toggle.dataset.passwordLabel}`);
+  };
+  toggle.addEventListener('click', () => setVisible(input.type === 'password'));
+  input.form.addEventListener('submit', () => setVisible(false));
+  input.form.addEventListener('reset', () => setVisible(false));
+}
 $('password-login').addEventListener('submit', event => {
   event.preventDefault();
   action(async () => {
