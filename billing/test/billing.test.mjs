@@ -555,6 +555,15 @@ test('email and password login preserves the existing member and reset revokes p
   assert.equal((await login(replacement)).status, 429);
 });
 
+test('the password migration leaves the prior Worker email writes compatible', async () => {
+  const f = fixture('pro-month', true);
+  const columns = await f.env.DB.prepare('PRAGMA table_info(email_attempts)').all();
+  assert.deepEqual(columns.results.map(column => column.name), ['token_hash', 'browser_hash', 'email_hash', 'link_member', 'expires']);
+  const result = await f.env.DB.prepare('INSERT INTO email_attempts VALUES (?, ?, ?, ?, ?)')
+    .bind('legacy-attempt', 'fixture-browser', 'fixture-identity', null, timestamp + 600).run();
+  assert.equal(result.meta.changes, 1);
+});
+
 test('Google exchange errors expose only allowlisted categories, never raw response data', async t => {
   const env = { GOOGLE_CLIENT_ID: 'fixture-client-id', GOOGLE_CLIENT_SECRET: 'fixture-secret' };
   for (const [googleError, expected] of [['invalid_client', 'client_rejected'], ['invalid_grant', 'code_rejected'], ['private-data', 'exchange_failed']]) {

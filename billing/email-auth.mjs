@@ -40,6 +40,7 @@ export async function requestEmailSignIn(request, env, origin, now, email, linkM
   const address = normalizeEmail(email);
   if (!address) return { invalid: true };
   const emailHash = await hash('email:' + address);
+  const table = purpose === 'password' ? 'email_password_attempts' : 'email_attempts';
   const ipHash = await hash('ip:' + (request.headers.get('CF-Connecting-IP') ?? 'unknown'));
   const limits = [[`email:${emailHash}:${Math.floor(now / 60)}`, 1],
     [`email-hour:${emailHash}:${Math.floor(now / 3600)}`, 5],
@@ -47,18 +48,18 @@ export async function requestEmailSignIn(request, env, origin, now, email, linkM
   // D1 batch executes atomically. Each reservation returns its own post-increment count.
   const results = await env.DB.batch([
     env.DB.prepare('DELETE FROM email_rate_limits WHERE expires <= ?').bind(now),
-    env.DB.prepare('DELETE FROM email_attempts WHERE expires <= ?').bind(now),
+    env.DB.prepare(`DELETE FROM ${table} WHERE expires <= ?`).bind(now),
     ...limits.map(([bucket]) => env.DB.prepare('INSERT INTO email_rate_limits VALUES (?, 1, ?) ON CONFLICT(bucket) DO UPDATE SET count = count + 1 RETURNING count').bind(bucket, now + 172800)),
   ]);
   if (limits.some(([, maximum], i) => results[i + 2].results[0].count > maximum)) return { accepted: true };
   const token = randomToken();
   const browser = randomToken();
   const tokenHash = await hash(token);
-  await env.DB.prepare('INSERT INTO email_attempts (token_hash, browser_hash, email_hash, link_member, expires, purpose) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(tokenHash, await hash(browser), emailHash, linkMember, now + TTL, purpose).run();
+  await env.DB.prepare(`INSERT INTO ${table} (token_hash, browser_hash, email_hash, link_member, expires) VALUES (?, ?, ?, ?, ?)`)
+    .bind(tokenHash, await hash(browser), emailHash, linkMember, now + TTL).run();
   try { await send(env, address, token, origin, purpose); }
   catch {
-    await env.DB.prepare('DELETE FROM email_attempts WHERE token_hash = ?').bind(tokenHash).run();
+    await env.DB.prepare(`DELETE FROM ${table} WHERE token_hash = ?`).bind(tokenHash).run();
     throw new Error('Email delivery unavailable');
   }
   return { accepted: true, cookie: emailCookie(browser) };
@@ -70,11 +71,11 @@ export async function confirmEmailSignIn(request, env, token, now, currentMember
   if (!TOKEN.test(browser ?? '')) return null;
   const tokenHash = await hash(token);
   const browserHash = await hash(browser);
-  const attempt = password ? await env.DB.prepare(`SELECT email_hash, link_member FROM email_attempts
-      WHERE token_hash = ? AND browser_hash = ? AND expires > ? AND purpose = 'password'`)
+  const attempt = password ? await env.DB.prepare(`SELECT email_hash, link_member FROM email_password_attempts
+      WHERE token_hash = ? AND browser_hash = ? AND expires > ?`)
     .bind(tokenHash, browserHash, now).first()
     : await env.DB.prepare(`DELETE FROM email_attempts WHERE token_hash = ? AND browser_hash = ?
-      AND expires > ? AND purpose = 'signin' RETURNING email_hash, link_member`)
+      AND expires > ? RETURNING email_hash, link_member`)
       .bind(tokenHash, browserHash, now).first();
   if (!attempt || (attempt.link_member && attempt.link_member !== currentMember)) return null;
   const member = attempt.link_member ?? attempt.email_hash;

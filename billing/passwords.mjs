@@ -39,12 +39,15 @@ export async function replaceMemberPassword(env, emailHash, member, password, to
   // concurrent reset already finished, its deletion of old requests wins.
   const [written] = await env.DB.batch([
     env.DB.prepare(`INSERT INTO email_passwords (email_hash, salt, password_digest)
-      SELECT email_hash, ?, ? FROM email_attempts WHERE token_hash = ? AND purpose = 'password'
+      SELECT email_hash, ?, ? FROM email_password_attempts WHERE token_hash = ?
       ON CONFLICT(email_hash) DO UPDATE SET salt = excluded.salt, password_digest = excluded.password_digest`)
       .bind(salt, digest, tokenHash),
     env.DB.prepare(`DELETE FROM sessions WHERE member_id = ? AND EXISTS
       (SELECT 1 FROM email_passwords WHERE email_hash = ? AND password_digest = ?)`)
       .bind(member, emailHash, digest),
+    env.DB.prepare(`DELETE FROM email_password_attempts WHERE email_hash = ? AND EXISTS
+      (SELECT 1 FROM email_passwords WHERE email_hash = ? AND password_digest = ?)`)
+      .bind(emailHash, emailHash, digest),
     env.DB.prepare(`DELETE FROM email_attempts WHERE email_hash = ? AND EXISTS
       (SELECT 1 FROM email_passwords WHERE email_hash = ? AND password_digest = ?)`)
       .bind(emailHash, emailHash, digest),
