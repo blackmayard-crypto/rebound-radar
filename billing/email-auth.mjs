@@ -20,16 +20,17 @@ export function emailConfigured(env) {
   return env.ENABLE_EMAIL_SIGN_IN === 'true' && /^re_[A-Za-z0-9_-]+$/.test(env.RESEND_API_KEY ?? '');
 }
 
-export async function sendLoginEmail(env, email, token, origin, purpose) {
+export async function sendLoginEmail(env, email, token, origin, purpose, linkExistingMember) {
   const isPassword = purpose === 'password';
   const link = `${origin}/#email_token=${token}${isPassword ? '&purpose=password' : ''}`;
+  const instruction = isPassword && !linkExistingMember ? 'Confirm the email address you used to request the link.' : 'Open it in the browser where you requested it.';
   const response = await fetch('https://api.resend.com/emails', {
     method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(8000),
     headers: { Authorization: `Bearer ${env.RESEND_API_KEY}`, 'Content-Type': 'application/json', 'Idempotency-Key': 'login-' + await hash(token) },
     body: JSON.stringify({
       from: 'Rebound Radar <signin@auth.reboundradarresearch.com>', to: [email],
       subject: isPassword ? 'Set or reset your Rebound Radar password' : 'Your secure Rebound Radar sign-in link',
-      text: `Confirm your Rebound Radar ${isPassword ? 'password request' : 'registration or sign-in'}:\n\n${link}\n\nThis one-time link expires in 10 minutes. Open it in the browser where you requested it. If you did not request it, ignore this email. Registration is free. A subscription requires a separate checkout confirmation.`,
+      text: `Confirm your Rebound Radar ${isPassword ? 'password request' : 'registration or sign-in'}:\n\n${link}\n\nThis one-time link expires in 10 minutes. ${instruction} If you did not request it, ignore this email. Registration is free. A subscription requires a separate checkout confirmation.`,
     }),
   });
   if (!response.ok || typeof (await response.json()).id !== 'string') throw new Error('Email delivery unavailable');
@@ -57,7 +58,7 @@ export async function requestEmailSignIn(request, env, origin, now, email, linkM
   const tokenHash = await hash(token);
   await env.DB.prepare(`INSERT INTO ${table} (token_hash, browser_hash, email_hash, link_member, expires) VALUES (?, ?, ?, ?, ?)`)
     .bind(tokenHash, await hash(browser), emailHash, linkMember, now + TTL).run();
-  try { await send(env, address, token, origin, purpose); }
+  try { await send(env, address, token, origin, purpose, Boolean(linkMember)); }
   catch {
     await env.DB.prepare(`DELETE FROM ${table} WHERE token_hash = ?`).bind(tokenHash).run();
     throw new Error('Email delivery unavailable');
@@ -65,15 +66,20 @@ export async function requestEmailSignIn(request, env, origin, now, email, linkM
   return { accepted: true, cookie: emailCookie(browser) };
 }
 
-export async function confirmEmailSignIn(request, env, token, now, currentMember = null, password = null) {
+export async function confirmEmailSignIn(request, env, token, now, currentMember = null, password = null, email = undefined) {
   if (!emailConfigured(env) || !TOKEN.test(token ?? '')) return null;
   const browser = request.headers.get('Cookie')?.split(/; */).find(part => part.startsWith(browserCookie + '='))?.slice(browserCookie.length + 1);
-  if (!TOKEN.test(browser ?? '')) return null;
+  const address = normalizeEmail(email);
+  if (password && email !== undefined && !address) return null;
+  const browserHash = TOKEN.test(browser ?? '') ? await hash(browser) : null;
+  const emailHash = password && address ? await hash('email:' + address) : null;
+  if (!browserHash && !emailHash) return null;
   const tokenHash = await hash(token);
-  const browserHash = await hash(browser);
   const attempt = password ? await env.DB.prepare(`SELECT email_hash, link_member FROM email_password_attempts
-      WHERE token_hash = ? AND browser_hash = ? AND expires > ?`)
-    .bind(tokenHash, browserHash, now).first()
+      WHERE token_hash = ? AND expires > ?
+        AND (browser_hash = ? OR (link_member IS NULL AND email_hash = ?))
+        AND (? IS NULL OR email_hash = ?)`)
+    .bind(tokenHash, now, browserHash, emailHash, emailHash, emailHash).first()
     : await env.DB.prepare(`DELETE FROM email_attempts WHERE token_hash = ? AND browser_hash = ?
       AND expires > ? RETURNING email_hash, link_member`)
       .bind(tokenHash, browserHash, now).first();

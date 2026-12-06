@@ -169,14 +169,17 @@ export function createWorker({ client = stripeClient, clock = () => Date.now(), 
             const result = await requestEmailSignIn(request, env, origin, now, body.email, current?.member_id ?? null, sendEmail, purpose);
             if (result.invalid) throw new RequestError(400, 'Enter a valid email address.');
             const link = passwordAvailable ? 'password setup link' : 'sign-in link';
-            return json({ message: `If delivery is available, a ${link} will arrive shortly. Check spam too. Open the link in this browser within 10 minutes.` }, 200, result.cookie ? { 'Set-Cookie': result.cookie } : {});
+            const instruction = passwordAvailable && !current ? 'Open the link within 10 minutes and confirm your email address.' : 'Open the link in this browser within 10 minutes.';
+            return json({ message: `If delivery is available, a ${link} will arrive shortly. Check spam too. ${instruction}` }, 200, result.cookie ? { 'Set-Cookie': result.cookie } : {});
           }
           const password = body.password === undefined ? null : normalizedPassword(body.password);
           if (body.password !== undefined && (!passwordAvailable || !password)) {
             throw new RequestError(400, 'Use a password with 15 to 128 characters.');
           }
-          const next = await confirmEmailSignIn(request, env, body.token, now, current?.member_id ?? null, password);
-          if (!next) throw new RequestError(400, 'This link is invalid, expired, already used, or opened in a different browser. Request a new link. For an existing Google membership, sign in with Google first to link your email.');
+          const next = await confirmEmailSignIn(request, env, body.token, now, current?.member_id ?? null, password, body.email);
+          if (!next) throw new RequestError(400, password
+            ? 'This link could not verify your email. Check the address you entered or request a new link. If you requested the link while signed in with Google, open it in that signed-in browser.'
+            : 'This link is invalid, expired, already used, or opened in a different browser. Request a new link.');
           if (session) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await hash(session)).run();
           const headers = new Headers(NO_CACHE);
           headers.append('Set-Cookie', cookie(next, origin, true));

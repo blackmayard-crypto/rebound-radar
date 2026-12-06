@@ -63,6 +63,8 @@
       <form id="email-confirm" hidden>
         <p id="confirm-email-note">Confirm the email sign-in you requested in this browser.</p>
         <div id="new-password-fields" hidden>
+          <label for="confirm-reset-email">Email address used to request the link</label>
+          <input id="confirm-reset-email" name="username" type="email" autocomplete="username" maxlength="254">
           <label for="new-password">New password</label>
           <div class="password-entry">
             <input id="new-password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="password-length">
@@ -76,6 +78,7 @@
           </div>
         </div>
         <button class="btn primary" id="confirm-email" type="submit">Confirm email sign-in</button>
+        <button class="btn" id="restart-password-reset" type="button" hidden>Request another password link</button>
       </form>
       <p id="email-message" role="status" aria-live="polite"></p>
     </section>
@@ -100,7 +103,7 @@
     <section id="privacy" class="card disclosures" aria-labelledby="privacy-title">
       <h2 id="privacy-title">Privacy and support</h2>
       <p>Google is used to verify account identity. The membership application requests the OpenID scope and stores a hashed account identifier rather than your Google password. Secure session cookies support sign-in; sessions expire after eight hours.</p>
-      <p>Rebound Radar uses Resend to deliver verification links for email accounts and password recovery. Links expire after 10 minutes, work once, and must be confirmed in the requesting browser. The membership database stores an email-derived identifier and a salted hash of your Rebound Radar password. Rate limits use hashed address and network identifiers. Creating an account does not subscribe you to marketing or activate paid access.</p>
+      <p>Rebound Radar uses Resend to deliver verification links for email accounts and password recovery. Links expire after 10 minutes and work once. Password recovery asks you to confirm your email address. Linking an email to a signed-in account requires the requesting browser. The membership database stores an email-derived identifier and a salted hash of your Rebound Radar password. Rate limits use hashed address and network identifiers. Creating an account does not subscribe you to marketing or activate paid access.</p>
       <p>Cloudflare hosts the membership service and database. We store account and Stripe customer identifiers, checkout reservations, payment-verification and fraud-review records, and research editions. Stripe processes payment details and manages billing. Card numbers are not stored in the membership database. Google, Stripe, and Cloudflare process information under their respective privacy policies.</p>
       <p>The free newsletter is separate; a paid membership does not automatically subscribe you to marketing email. Use the unsubscribe link in newsletter emails to stop those messages. For account, privacy, correction, deletion, refund, or support requests, reply to a Rebound Radar newsletter or use the publisher contact details on your Stripe receipt. Billing records may need to be retained for accounting, fraud prevention, and legal obligations.</p>
       <p><a href="https://policies.google.com/privacy" rel="noopener noreferrer">Google privacy</a> · <a href="https://stripe.com/privacy" rel="noopener noreferrer">Stripe privacy</a> · <a href="https://www.cloudflare.com/privacypolicy/" rel="noopener noreferrer">Cloudflare privacy</a></p>
