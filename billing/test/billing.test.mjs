@@ -9,6 +9,7 @@ import { hash } from '../access.mjs';
 import { plans } from '../catalog.mjs';
 import { stripeClient } from '../stripe.mjs';
 import { createWorker } from '../worker.mjs';
+import { derivePasswordResponse } from '../passwords.mjs';
 import { exchangeGoogleCode, finishMemberSignIn } from '../member-auth.mjs';
 
 const origin = 'http://localhost:8787';
@@ -22,7 +23,7 @@ let platform;
 
 before(async () => {
   platform = await getPlatformProxy({ configPath: 'wrangler.jsonc', persist: false });
-  for (const migration of ['0001_sandbox.sql', '0002_holiday_checkout.sql', '0003_production_members.sql', '0004_email_sign_in.sql']) {
+  for (const migration of ['0001_sandbox.sql', '0002_holiday_checkout.sql', '0003_production_members.sql', '0004_email_sign_in.sql', '0005_email_passwords.sql']) {
     const schema = await readFile(new URL('../migrations/' + migration, import.meta.url), 'utf8');
     await platform.env.DB.batch(schema.split(';').filter(sql => sql.trim()).map(sql => platform.env.DB.prepare(sql)));
   }
@@ -144,6 +145,7 @@ function fixture(planKey = 'pro-month', production = false) {
   };
 
   let now = timestamp;
+  const emailMessages = [];
   const worker = createWorker({
     client: (key, requestedProduction) => {
       assert.equal(requestedProduction, production);
@@ -152,6 +154,7 @@ function fixture(planKey = 'pro-month', production = false) {
     },
     clock: () => now * 1000,
     exchangeIdentity: async () => identity,
+    sendEmail: async (_env, address, token, _origin, purpose) => emailMessages.push({ address, token, purpose }),
   });
   const call = (path, { cookie, body, method = body ? 'POST' : 'GET', headers = {} } = {}) =>
     worker.fetch(new Request(baseUrl + path, {
@@ -196,7 +199,8 @@ function fixture(planKey = 'pro-month', production = false) {
     return sub;
   };
 
-  return { env, state, call, login, hook, subscribe, setIdentity: value => { identity = value; }, advance: seconds => { now += seconds; } };
+  return { env, state, call, login, hook, subscribe, emailMessages,
+    setIdentity: value => { identity = value; }, advance: seconds => { now += seconds; } };
 }
 
 async function register(f, first, second = 'other') {
@@ -490,12 +494,66 @@ async function productionLogin(f, subject, checkReplay = false) {
   f.setIdentity({ sub: subject, nonce: authUrl.searchParams.get('nonce') });
   assert.equal((await f.call(callbackPath)).headers.get('Location'), '/?sign_in=failed&reason=cookie_missing');
   const callback = await f.call(callbackPath, { cookie: stateCookie });
-  assert.equal(callback.headers.get('Location'), '/');
+  assert.equal(callback.headers.get('Location'), '/#plans');
   const session = callback.headers.getSetCookie().find(value => value.startsWith('__Host-rr_session='));
   assert.match(session, /HttpOnly; SameSite=Lax;.*; Secure/);
   if (checkReplay) assert.equal((await f.call(callbackPath, { cookie: stateCookie })).headers.get('Location'), '/?sign_in=failed&reason=attempt_expired');
   return session.split(';')[0];
 }
+
+test('email and password login preserves the existing member and reset revokes prior sessions', async () => {
+  const f = fixture('pro-month', true);
+  Object.assign(f.env, {
+    ENABLE_EMAIL_SIGN_IN: 'true', RESEND_API_KEY: 're_fixture',
+    PASSWORD_HASHER: {
+      idFromName: name => name,
+      get: () => ({ fetch: (url, init) => derivePasswordResponse(new Request(url, init)) }),
+    },
+  });
+  const address = 'verify-password@example.test';
+  const password = 'Original passphrase example 2026';
+  const replacement = 'Replacement passphrase example 2026';
+  const googleCookie = await productionLogin(f, 'restore-same-member');
+  const memberId = await hash('google:restore-same-member');
+  const emailHash = await hash('email:' + address);
+  assert.equal((await (await f.call('/api/config')).json()).passwordSignInAvailable, true);
+  assert.equal((await f.call('/api/password/login', { body: { email: address, password }, headers: { Origin: 'https://untrusted.example.test' } })).status, 403);
+
+  const firstLink = await f.call('/api/email/start', { cookie: googleCookie, body: { email: address } });
+  assert.equal(firstLink.status, 200);
+  const firstBrowser = firstLink.headers.get('Set-Cookie').split(';')[0];
+  const [first] = f.emailMessages;
+  assert.equal(first.purpose, 'password');
+  const confirm = (token, pw, cookie) => f.call('/api/email/confirm', { cookie, body: { token, password: pw } });
+  assert.equal((await confirm(first.token, password, googleCookie)).status, 400);
+  assert.equal((await confirm(first.token, undefined, `${googleCookie}; ${firstBrowser}`)).status, 400);
+  assert.equal((await confirm(first.token, 'too short', `${googleCookie}; ${firstBrowser}`)).status, 400);
+  const setup = await confirm(first.token, password, `${googleCookie}; ${firstBrowser}`);
+  assert.equal(setup.status, 200);
+  assert.equal((await confirm(first.token, password, `${googleCookie}; ${firstBrowser}`)).status, 400);
+  const setupCookie = setup.headers.getSetCookie()[0].split(';')[0];
+  assert.equal((await f.call('/api/status', { cookie: setupCookie })).status, 200);
+  assert.equal((await f.env.DB.prepare('SELECT member_id FROM email_identities WHERE email_hash = ?').bind(emailHash).first()).member_id, memberId);
+
+  const login = pw => f.call('/api/password/login', { body: { email: address.toUpperCase(), password: pw } });
+  assert.equal((await login(replacement)).status, 401);
+  const loggedIn = await login(password);
+  assert.equal(loggedIn.status, 200);
+  const loginCookie = loggedIn.headers.get('Set-Cookie').split(';')[0];
+  f.advance(61);
+  const nextLink = await f.call('/api/email/start', { body: { email: address } });
+  const reset = await confirm(f.emailMessages[1].token, replacement, nextLink.headers.get('Set-Cookie').split(';')[0]);
+  assert.equal(reset.status, 200);
+  assert.equal((await f.call('/api/status', { cookie: loginCookie })).status, 401);
+  assert.equal((await f.call('/api/status', { cookie: setupCookie })).status, 401);
+  assert.equal((await login(password)).status, 401);
+  assert.equal((await login(replacement)).status, 200);
+  const stored = await f.env.DB.prepare('SELECT salt, password_digest FROM email_passwords WHERE email_hash = ?').bind(emailHash).first();
+  assert.match(stored.salt, /^[a-f0-9]{32}$/);
+  assert.match(stored.password_digest, /^[a-f0-9]{64}$/);
+  for (let i = 0; i < 4; i++) assert.equal((await login(password)).status, 401);
+  assert.equal((await login(replacement)).status, 429);
+});
 
 test('Google exchange errors expose only allowlisted categories, never raw response data', async t => {
   const env = { GOOGLE_CLIENT_ID: 'fixture-client-id', GOOGLE_CLIENT_SECRET: 'fixture-secret' };

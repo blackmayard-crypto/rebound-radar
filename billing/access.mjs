@@ -46,14 +46,20 @@ export async function signIn(db, testerHashes, token, now) {
   return createMemberSession(db, match[0], now);
 }
 
-export async function createMemberSession(db, member, now) {
+export async function createMemberSession(db, member, now, credential = null) {
   const session = randomBytes(32).toString('base64url');
-  await db.batch([
+  const sessionHash = await hash(session);
+  const insert = credential
+    ? db.prepare(`INSERT INTO sessions SELECT ?, member_id, ? FROM email_identities
+        JOIN email_passwords USING (email_hash) WHERE member_id = ? AND email_hash = ? AND password_digest = ?`)
+      .bind(sessionHash, now + SESSION_SECONDS, member, credential.emailHash, credential.digest)
+    : db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(sessionHash, member, now + SESSION_SECONDS);
+  const [, , result] = await db.batch([
     db.prepare('INSERT OR IGNORE INTO members (member_id) VALUES (?)').bind(member),
     db.prepare('DELETE FROM sessions WHERE expires <= ?').bind(now),
-    db.prepare('INSERT INTO sessions VALUES (?, ?, ?)').bind(await hash(session), member, now + SESSION_SECONDS),
+    insert,
   ]);
-  return session;
+  return result.meta.changes === 1 ? session : null;
 }
 
 export async function getMember(db, testerHashes, token, now, production = false) {
