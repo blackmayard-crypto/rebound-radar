@@ -1,6 +1,7 @@
 import Stripe from 'stripe';
 import { normalizedStripeKey } from './stripe-key.mjs';
-import { activeHolidayCoupon, holidayCents, holidayPercent, isProduction, plans, priceMatches, subscriptionEvents } from './catalog.mjs';
+import { activeHolidayCoupon, activePlanCoupon, holidayCents, holidayPercent, isProduction,
+  monthlyIntroMonths, monthlyIntroOpen, monthlyIntroPlans, plans, priceMatches, subscriptionEvents } from './catalog.mjs';
 
 const appName = env => isProduction(env) ? 'rebound-radar-billing' : 'rebound-radar-billing-sandbox';
 const ENDED = new Set(['canceled', 'incomplete_expired']);
@@ -65,20 +66,22 @@ export async function startCheckout(stripe, env, member, planKey, origin, now, q
     throw new RequestError(409, 'Manage your existing subscription in the billing portal.');
   }
 
-  const coupon = plan.interval === 'year' && history.length === 0 ? activeHolidayCoupon(env, now) : null;
+  const coupon = history.length === 0 ? activePlanCoupon(plan, env, now) : null;
   const pending = await env.DB.prepare(`SELECT checkout_plan, checkout_coupon FROM members
     WHERE member_id = ? AND checkout_expires > ?`).bind(member.member_id, now).first();
   const expectedCoupon = pending && pending.checkout_plan === planKey ? pending.checkout_coupon : coupon;
-  const firstPayment = expectedCoupon ? holidayCents(plan) : plan.cents;
+  const firstPayment = expectedCoupon ? (plan.introCents ?? holidayCents(plan)) : plan.cents;
   if ((quotedCents !== undefined || expectedCoupon) && quotedCents !== firstPayment) {
     throw new RequestError(409, 'Your checkout price changed. Refresh your account to review the current terms.');
   }
 
   if (expectedCoupon) {
     const discount = await stripe.coupons.retrieve(expectedCoupon);
-    if (!validHolidayCoupon(discount, expectedCoupon, env) || !discount.valid ||
+    const valid = plan.introCoupon ? validMonthlyIntroCoupon(discount, expectedCoupon, plan, env) :
+      validHolidayCoupon(discount, expectedCoupon, env);
+    if (!valid || !discount.valid ||
         (discount.applies_to && !discount.applies_to.products?.includes(id(price.product)))) {
-      throw new RequestError(503, 'The holiday checkout is temporarily unavailable.');
+      throw new RequestError(503, 'The promotional checkout is temporarily unavailable.');
     }
   }
 
@@ -96,9 +99,13 @@ export async function startCheckout(stripe, env, member, planKey, origin, now, q
   }
 
   const metadata = { app: appName(env), member: member.member_id };
+  const renewal = `$${(plan.cents / 100).toFixed(2)} per ${plan.interval}`;
+  const terms = plan.introCoupon
+    ? `$${(firstPayment / 100).toFixed(2)} per month for the first ${monthlyIntroMonths} months, then ${renewal} automatically unless canceled before renewal.`
+    : `50% off your first year. Renews automatically at ${renewal} unless you cancel before renewal in the billing portal.`;
   const offer = expectedCoupon ? {
     discounts: [{ coupon: expectedCoupon }],
-    custom_text: { submit: { message: `50% off your first year. Renews automatically at $${(plan.cents / 100).toFixed(2)} per year unless you cancel before renewal in the billing portal.` } },
+    custom_text: { submit: { message: terms } },
   } : {};
   const session = await stripe.checkout.sessions.create({
     mode: 'subscription',
@@ -106,7 +113,9 @@ export async function startCheckout(stripe, env, member, planKey, origin, now, q
     line_items: [{ price: price.id, quantity: 1 }],
     client_reference_id: member.member_id,
     metadata,
-    subscription_data: { metadata: expectedCoupon ? { ...metadata, holiday_coupon: expectedCoupon } : metadata },
+    subscription_data: { metadata: expectedCoupon ? {
+      ...metadata, [plan.introCoupon ? 'monthly_intro_coupon' : 'holiday_coupon']: expectedCoupon,
+    } : metadata },
     ...offer,
     success_url: origin + '/?checkout=returned',
     cancel_url: origin + '/?checkout=abandoned',
@@ -176,40 +185,53 @@ function validHolidayCoupon(coupon, expectedId, env) {
     coupon.percent_off === holidayPercent && coupon.duration === 'once';
 }
 
-function invoicePrice(invoice, sub, plan, env) {
+function validMonthlyIntroCoupon(coupon, expectedId, plan, env) {
+  return expectedId === env[plan.introCoupon] && coupon?.id === expectedId &&
+    coupon.livemode === isProduction(env) && coupon.duration === 'repeating' &&
+    coupon.duration_in_months === monthlyIntroMonths && coupon.currency === 'usd' &&
+    coupon.amount_off === plan.cents - plan.introCents;
+}
+
+function invoicePrice(invoice, sub, plan, env, periodStart) {
   const metadata = invoice.parent?.subscription_details?.metadata;
-  const expectedCoupon = invoice.billing_reason === 'subscription_create' && metadata?.holiday_coupon;
   const discounts = invoice.total_discount_amounts ?? [];
+  const firstInvoice = invoice.billing_reason === 'subscription_create';
+  const expectedCoupon = plan.introCoupon ? ((firstInvoice || discounts.length > 0) && metadata?.monthly_intro_coupon) :
+    (firstInvoice && metadata?.holiday_coupon);
   if (!expectedCoupon) return discounts.length === 0 ? plan.cents : null;
 
-  const firstPayment = holidayCents(plan);
+  const due = plan.introCents ?? holidayCents(plan);
   const discount = invoice.discounts?.[0];
-  if (plan.interval !== 'year' || metadata.app !== appName(env) || metadata.member !== sub.metadata.member ||
+  const coupon = discount?.source?.coupon;
+  const valid = plan.introCoupon
+    ? validMonthlyIntroCoupon(coupon, expectedCoupon, plan, env) &&
+      Number.isSafeInteger(discount?.end) && Number.isSafeInteger(periodStart) && periodStart < discount.end
+    : validHolidayCoupon(coupon, expectedCoupon, env);
+  if (!valid || metadata.app !== appName(env) || metadata.member !== sub.metadata.member ||
       invoice.discounts?.length !== 1 || discount?.source?.type !== 'coupon' || discount.promotion_code ||
       id(discount.subscription) !== sub.id || id(discount.customer) !== id(sub.customer) ||
-      !validHolidayCoupon(discount.source.coupon, expectedCoupon, env) ||
       discounts.length !== 1 || id(discounts[0].discount) !== discount.id ||
-      discounts[0].amount !== plan.cents - firstPayment ||
-      invoice.subtotal !== plan.cents || invoice.total !== firstPayment ||
-      invoice.amount_paid !== firstPayment) return null;
-  return firstPayment;
+      discounts[0].amount !== plan.cents - due ||
+      invoice.subtotal !== plan.cents || invoice.total !== due ||
+      invoice.amount_paid !== due) return null;
+  return due;
 }
 
 async function stripePayment(stripe, env, sub, { plan, item }) {
   const invoiceId = id(sub.latest_invoice);
   if (!invoiceId) return null;
   const invoice = await stripe.invoices.retrieve(invoiceId, { expand: ['discounts', 'discounts.source.coupon'] });
+  const line = invoice.lines?.data?.find(line =>
+    id(line.parent?.subscription_item_details?.subscription_item) === item.id &&
+    id(line.pricing?.price_details?.price) === item.price.id && line.period?.end === item.current_period_end);
   if (invoice.livemode !== isProduction(env) || invoice.status !== 'paid' ||
       id(invoice.customer) !== id(sub.customer) ||
       id(invoice.parent?.subscription_details?.subscription) !== sub.id ||
       invoice.currency !== 'usd' ||
       !['subscription_create', 'subscription_cycle'].includes(invoice.billing_reason) ||
-      invoice.lines?.has_more || !invoice.lines?.data?.some(line =>
-        id(line.parent?.subscription_item_details?.subscription_item) === item.id &&
-        id(line.pricing?.price_details?.price) === item.price.id &&
-        line.period?.end === item.current_period_end)) return null;
+      invoice.lines?.has_more || !line) return null;
 
-  const required = invoicePrice(invoice, sub, plan, env);
+  const required = invoicePrice(invoice, sub, plan, env, line.period.start);
   if (required === null || invoice.amount_paid < required) return null;
 
   const payments = await stripe.invoicePayments.list({ invoice: invoiceId, limit: 100 });
@@ -300,6 +322,15 @@ export async function handleWebhook(stripe, env, rawBody, signature, now) {
     if (coupon) {
       const discount = await stripe.coupons.retrieve(coupon);
       if (!discount.valid || !validHolidayCoupon(discount, coupon, env)) throw new Error('Configured holiday coupon is not ready');
+    }
+    if (monthlyIntroOpen(env)) {
+      for (const plan of monthlyIntroPlans) {
+        const expected = env[plan.introCoupon];
+        const discount = await stripe.coupons.retrieve(expected);
+        if (!discount.valid || !validMonthlyIntroCoupon(discount, expected, plan, env)) {
+          throw new Error('Configured monthly introductory coupon is not ready');
+        }
+      }
     }
   }
 
