@@ -1,9 +1,13 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "rebound-radar-billing-sandbox",
-  "main": "worker.mjs",
+  "main": "cloudflare.mjs",
   "compatibility_date": "2026-11-25",
   "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [{ "name": "PASSWORD_HASHER", "class_name": "MembershipPasswordHasher" }]
+  },
+  "migrations": [{ "tag": "membership-password-hasher", "new_sqlite_classes": ["MembershipPasswordHasher"] }],
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",

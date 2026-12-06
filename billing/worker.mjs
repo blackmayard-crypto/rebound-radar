@@ -1,7 +1,8 @@
 import { cookie, getMember, hash, sandboxOrigin, sessionToken, signIn } from './access.mjs';
 import { activeHolidayCoupon, holidayCents, isProduction, plans } from './catalog.mjs';
 import { finishMemberSignIn, oauthConfigured, startMemberSignIn } from './member-auth.mjs';
-import { emailConfigured, emailCookie, requestEmailSignIn, confirmEmailSignIn } from './email-auth.mjs';
+import { emailConfigured, emailCookie, normalizeEmail, requestEmailSignIn, confirmEmailSignIn } from './email-auth.mjs';
+import { normalizedPassword, signInWithPassword } from './passwords.mjs';
 import { liveStripeKeyIssue } from './stripe-key.mjs';
 import { entitlement, handleWebhook, openPortal, RequestError, startCheckout, stripeClient } from './stripe.mjs';
 
@@ -11,6 +12,7 @@ const API = {
   '/api/auth/start': 'GET',
   '/api/auth/callback': 'GET',
   '/api/login': 'POST',
+  '/api/password/login': 'POST',
   '/api/email/start': 'POST',
   '/api/email/confirm': 'POST',
   '/api/logout': 'POST',
@@ -68,7 +70,7 @@ async function latestEdition(env, now) {
 function checkoutConfigurationIssues(env) {
   return [
     env.ENABLE_LIVE_CHECKOUT !== 'true' && 'live_checkout_disabled',
-    !oauthConfigured(env) && 'google_sign_in_unconfigured',
+    !oauthConfigured(env) && !emailConfigured(env) && 'member_sign_in_unconfigured',
     liveStripeKeyIssue(env.STRIPE_LIVE_KEY) && 'restricted_live_stripe_key_required',
     liveStripeKeyIssue(env.STRIPE_LIVE_KEY),
     !/^whsec_[A-Za-z0-9_]+$/.test(env.STRIPE_WEBHOOK_SECRET ?? '') && 'webhook_signing_secret_required',
@@ -99,6 +101,7 @@ export function createWorker({ client = stripeClient, clock = () => Date.now(), 
       const url = new URL(request.url);
       try {
         const production = isProduction(env);
+        const passwordAvailable = production && emailConfigured(env) && Boolean(env.PASSWORD_HASHER);
         const origin = sandboxOrigin(env.PUBLIC_ORIGIN);
         if (production && !origin.startsWith('https://')) throw new Error('Production requires an HTTPS origin');
         const billingClient = () => client(production ? env.STRIPE_LIVE_KEY : env.STRIPE_TEST_KEY, production);
@@ -116,6 +119,7 @@ export function createWorker({ client = stripeClient, clock = () => Date.now(), 
             production,
             signInAvailable: !production || oauthConfigured(env),
             emailSignInAvailable: production && emailConfigured(env),
+            ...(passwordAvailable && { passwordSignInAvailable: true }),
             checkoutOpen,
             ...(!checkoutOpen && { checkoutConfigurationIssues: issues.length ? issues : ['research_edition_unavailable'] }),
           });
@@ -128,7 +132,7 @@ export function createWorker({ client = stripeClient, clock = () => Date.now(), 
           }
           const result = await finishMemberSignIn(request, env, origin, now, exchangeIdentity);
           if (result instanceof Response) return result;
-          const headers = new Headers({ ...NO_CACHE, Location: '/', 'Referrer-Policy': 'no-referrer' });
+          const headers = new Headers({ ...NO_CACHE, Location: '/#plans', 'Referrer-Policy': 'no-referrer' });
           headers.append('Set-Cookie', result.clearedState);
           headers.append('Set-Cookie', cookie(result.session, origin, true));
           const prior = sessionToken(request, true);
@@ -145,16 +149,33 @@ export function createWorker({ client = stripeClient, clock = () => Date.now(), 
         }
 
         const session = sessionToken(request, production);
+        if (url.pathname === '/api/password/login') {
+          if (!passwordAvailable) throw new RequestError(404, 'Email and password sign-in is unavailable.');
+          const body = await readJson(request);
+          const address = normalizeEmail(body.email);
+          const password = normalizedPassword(body.password);
+          const result = address && password ? await signInWithPassword(request, env, address, password, now) : {};
+          if (result.limited) throw new RequestError(429, 'Too many sign-in attempts. Wait a few minutes and try again.');
+          if (!result.session) throw new RequestError(401, 'The email or password is incorrect.');
+          if (session) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await hash(session)).run();
+          return json({ signedIn: true }, 200, { 'Set-Cookie': cookie(result.session, origin, true) });
+        }
         if (url.pathname === '/api/email/start' || url.pathname === '/api/email/confirm') {
           if (!production || !emailConfigured(env)) throw new RequestError(503, 'Email sign-in is not available yet. Please use Google.');
           const current = await getMember(env.DB, env.TESTER_HASHES, session, now, true);
           const body = await readJson(request);
           if (url.pathname === '/api/email/start') {
-            const result = await requestEmailSignIn(request, env, origin, now, body.email, current?.member_id ?? null, sendEmail);
+            const purpose = passwordAvailable ? 'password' : 'signin';
+            const result = await requestEmailSignIn(request, env, origin, now, body.email, current?.member_id ?? null, sendEmail, purpose);
             if (result.invalid) throw new RequestError(400, 'Enter a valid email address.');
-            return json({ message: 'If delivery is available, a sign-in link will arrive shortly. Check spam too. Open the link in this browser within 10 minutes.' }, 200, result.cookie ? { 'Set-Cookie': result.cookie } : {});
+            const link = passwordAvailable ? 'password setup link' : 'sign-in link';
+            return json({ message: `If delivery is available, a ${link} will arrive shortly. Check spam too. Open the link in this browser within 10 minutes.` }, 200, result.cookie ? { 'Set-Cookie': result.cookie } : {});
           }
-          const next = await confirmEmailSignIn(request, env, body.token, now, current?.member_id ?? null);
+          const password = body.password === undefined ? null : normalizedPassword(body.password);
+          if (body.password !== undefined && (!passwordAvailable || !password)) {
+            throw new RequestError(400, 'Use a password with 15 to 128 characters.');
+          }
+          const next = await confirmEmailSignIn(request, env, body.token, now, current?.member_id ?? null, password);
           if (!next) throw new RequestError(400, 'This link is invalid, expired, already used, or opened in a different browser. Request a new link. For an existing Google membership, sign in with Google first to link your email.');
           if (session) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await hash(session)).run();
           const headers = new Headers(NO_CACHE);

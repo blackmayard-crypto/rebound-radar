@@ -3,7 +3,9 @@ const status = $('status');
 const login = $('login');
 const account = $('account');
 const params = new URLSearchParams(location.search);
-let emailToken = new URLSearchParams(location.hash.slice(1)).get('email_token');
+const emailLink = new URLSearchParams(location.hash.slice(1));
+let emailToken = emailLink.get('email_token');
+const passwordLink = emailToken && emailLink.get('purpose') === 'password';
 if (emailToken) history.replaceState(null, '', '/');
 const checkoutReturn = params.get('checkout');
 const signInFailed = params.get('sign_in') === 'failed';
@@ -61,6 +63,8 @@ async function refresh(returnState = null) {
     const current = await api('status');
     login.hidden = true;
     $('member-login').hidden = true;
+    $('password-login').hidden = true;
+    $('plan-preview').hidden = true;
     account.hidden = false;
     $('email-link-note').hidden = false;
     $('holiday-cta').href = '#plans';
@@ -87,13 +91,15 @@ async function refresh(returnState = null) {
   } catch (error) {
     if (error.status !== 401) throw error;
     account.hidden = true;
+    $('plan-preview').hidden = !config.production || !config.checkoutOpen;
     $('email-link-note').hidden = true;
-    $('holiday-cta').href = '/api/auth/start';
+    $('holiday-cta').href = config.emailSignInAvailable ? '#email-access' : '/api/auth/start';
     $('holiday-cta').textContent = 'Sign in to get 50% off';
     login.hidden = config.production;
+    $('password-login').hidden = !config.passwordSignInAvailable || Boolean(emailToken);
     $('member-login').hidden = !config.production || !config.signInAvailable;
     status.textContent = config.production
-      ? (signInFailed ? signInMessage : config.signInAvailable
+      ? (signInFailed ? signInMessage : config.signInAvailable || config.emailSignInAvailable
         ? config.checkoutOpen ? 'Paid editorial subscriptions are open. Sign in to choose a plan.' : 'Sign in to your membership. New subscriptions are not available yet.'
         : 'Member sign-in is not available yet.')
       : 'Sign in with your sandbox access code.';
@@ -128,6 +134,30 @@ $('logout').addEventListener('click', () => action(async () => {
   await refresh();
 }));
 $('refresh').addEventListener('click', () => action(() => refresh()));
+$('password-login').addEventListener('submit', event => {
+  event.preventDefault();
+  action(async () => {
+    try {
+      await api('password/login', { email: $('password-email').value, password: $('member-password').value });
+    } catch (error) {
+      $('email-message').textContent = error.message;
+      $('member-password').focus();
+      return;
+    }
+    $('password-login').reset();
+    $('email-message').textContent = '';
+    await openPlans();
+  });
+});
+$('show-password-email').addEventListener('click', () => {
+  const form = $('email-login');
+  form.hidden = !form.hidden;
+  $('show-password-email').setAttribute('aria-expanded', String(!form.hidden));
+  if (!form.hidden) {
+    $('email-address').value = $('password-email').value;
+    $('email-address').focus();
+  }
+});
 $('email-login').addEventListener('submit', event => {
   event.preventDefault();
   action(async () => {
@@ -136,21 +166,60 @@ $('email-login').addEventListener('submit', event => {
     $('email-login').reset();
   });
 });
-$('confirm-email').addEventListener('click', () => action(async () => {
-  await api('email/confirm', { token: emailToken });
-  emailToken = null;
-  $('email-confirm').hidden = true;
-  $('email-message').textContent = 'Email verified. You’re signed in.';
+async function openPlans() {
   await refresh();
-}));
+  if (!account.hidden) {
+    history.replaceState(null, '', '#plans');
+    $('plans').focus();
+  }
+}
+$('email-confirm').addEventListener('submit', event => {
+  event.preventDefault();
+  action(async () => {
+    const password = passwordLink ? $('new-password').value : undefined;
+    if (passwordLink && password !== $('repeat-password').value) {
+      $('email-message').textContent = 'The passwords do not match.';
+      $('repeat-password').focus();
+      return;
+    }
+    try {
+      await api('email/confirm', { token: emailToken, password });
+    } catch (error) {
+      $('email-message').textContent = error.message;
+      return;
+    }
+    emailToken = null;
+    $('email-confirm').reset();
+    $('email-confirm').hidden = true;
+    $('password-setup').hidden = !config.passwordSignInAvailable;
+    $('email-title').textContent = passwordLink ? 'Email and password' : 'Register or sign in with any email';
+    $('email-message').textContent = passwordLink ? 'Password saved. You’re signed in.' : 'Email verified. You’re signed in.';
+    await openPlans();
+  });
+});
 action(async () => {
   config = await api('config');
   $('email-access').hidden = !config.emailSignInAvailable;
   $('email-confirm').hidden = !emailToken || !config.emailSignInAvailable;
+  $('magic-intro').hidden = Boolean(config.passwordSignInAvailable || emailToken);
+  $('password-setup').hidden = !config.passwordSignInAvailable || Boolean(emailToken);
+  $('email-login').hidden = Boolean(config.passwordSignInAvailable || emailToken);
+  if (config.passwordSignInAvailable) {
+    $('email-title').textContent = passwordLink ? 'Set your Rebound Radar password' : 'Sign in with email and password';
+    $('send-email-link').textContent = 'Send password setup link';
+  }
+  if (passwordLink) {
+    $('new-password-fields').hidden = false;
+    $('confirm-email-note').textContent = 'Choose a password to open your subscription plans.';
+    $('new-password').required = $('repeat-password').required = true;
+    $('confirm-email').textContent = 'Save password and view plans';
+  }
   const offerNow = Date.now();
   $('holiday-offer').hidden = !config.production || !config.checkoutOpen ||
     offerNow < Date.parse('2026-12-01T00:00:00-05:00') || offerNow >= Date.parse('2027-01-01T00:00:00-05:00');
   $('sandbox-label').hidden = config.production;
   $('sandbox-note').hidden = config.production;
   await refresh(checkoutReturn);
+  if (!$('email-confirm').hidden) $(passwordLink ? 'new-password' : 'confirm-email').focus();
+  else if (location.hash === '#plans' && !account.hidden) $('plans').focus();
 });

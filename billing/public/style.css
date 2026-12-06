@@ -21,6 +21,7 @@ p { margin: 10px 0; }
 .muted { color: var(--muted); }
 #status { margin: 20px 0; min-height: 1.6em; }
 form { display: grid; max-width: 360px; gap: 8px; }
+#new-password-fields { display: grid; gap: 8px; }
 input, .btn { font: inherit; border: 1px solid var(--line); border-radius: 7px; padding: 9px 12px; }
 input { background: var(--bg); color: inherit; }
 .btn { display: inline-block; background: var(--panel2); color: var(--text); cursor: pointer; text-decoration: none; }
