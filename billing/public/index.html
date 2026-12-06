@@ -48,7 +48,10 @@
         <label for="password-email">Email address</label>
         <input id="password-email" name="username" type="email" autocomplete="username" maxlength="254" required>
         <label for="member-password">Password</label>
-        <input id="member-password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+        <div class="password-entry">
+          <input id="member-password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+          <button class="btn password-toggle" type="button" aria-controls="member-password" aria-label="Show password" data-password-label="password">Show</button>
+        </div>
         <button class="btn primary" type="submit">Sign in and view plans</button>
       </form>
       <p id="password-setup" hidden><button class="btn" id="show-password-email" type="button" aria-controls="email-login" aria-expanded="false">Create an account or reset your password</button></p>
@@ -61,10 +64,16 @@
         <p id="confirm-email-note">Confirm the email sign-in you requested in this browser.</p>
         <div id="new-password-fields" hidden>
           <label for="new-password">New password</label>
-          <input id="new-password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="password-length">
+          <div class="password-entry">
+            <input id="new-password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="password-length">
+            <button class="btn password-toggle" type="button" aria-controls="new-password" aria-label="Show new password" data-password-label="new password">Show</button>
+          </div>
           <p class="muted" id="password-length">Use 15 to 128 characters.</p>
           <label for="repeat-password">Confirm new password</label>
-          <input id="repeat-password" type="password" autocomplete="new-password" maxlength="256">
+          <div class="password-entry">
+            <input id="repeat-password" type="password" autocomplete="new-password" maxlength="256">
+            <button class="btn password-toggle" type="button" aria-controls="repeat-password" aria-label="Show password confirmation" data-password-label="password confirmation">Show</button>
+          </div>
         </div>
         <button class="btn primary" id="confirm-email" type="submit">Confirm email sign-in</button>
       </form>
