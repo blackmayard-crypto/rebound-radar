@@ -524,8 +524,10 @@ test('email and password login preserves the existing member and reset revokes p
   const firstBrowser = firstLink.headers.get('Set-Cookie').split(';')[0];
   const [first] = f.emailMessages;
   assert.equal(first.purpose, 'password');
-  const confirm = (token, pw, cookie) => f.call('/api/email/confirm', { cookie, body: { token, password: pw } });
+  const confirm = (token, pw, cookie, email) => f.call('/api/email/confirm', { cookie, body: { token, password: pw, email } });
   assert.equal((await confirm(first.token, password, googleCookie)).status, 400);
+  assert.equal((await confirm(first.token, password, googleCookie, address)).status, 400);
+  assert.equal((await confirm(first.token, password, firstBrowser, address)).status, 400);
   assert.equal((await confirm(first.token, undefined, `${googleCookie}; ${firstBrowser}`)).status, 400);
   assert.equal((await confirm(first.token, 'too short', `${googleCookie}; ${firstBrowser}`)).status, 400);
   const setup = await confirm(first.token, password, `${googleCookie}; ${firstBrowser}`);
@@ -542,8 +544,14 @@ test('email and password login preserves the existing member and reset revokes p
   const loginCookie = loggedIn.headers.get('Set-Cookie').split(';')[0];
   f.advance(61);
   const nextLink = await f.call('/api/email/start', { body: { email: address } });
-  const reset = await confirm(f.emailMessages[1].token, replacement, nextLink.headers.get('Set-Cookie').split(';')[0]);
+  const nextToken = f.emailMessages[1].token;
+  const nextBrowser = nextLink.headers.get('Set-Cookie').split(';')[0];
+  assert.equal((await confirm(nextToken, replacement, undefined, 'wrong-address@example.test')).status, 400);
+  assert.equal((await confirm(nextToken, replacement, nextBrowser, 'wrong-address@example.test')).status, 400);
+  assert.equal((await confirm(nextToken, replacement)).status, 400);
+  const reset = await confirm(nextToken, replacement, undefined, address.toUpperCase());
   assert.equal(reset.status, 200);
+  assert.equal((await confirm(nextToken, replacement, undefined, address)).status, 400);
   assert.equal((await f.call('/api/status', { cookie: loginCookie })).status, 401);
   assert.equal((await f.call('/api/status', { cookie: setupCookie })).status, 401);
   assert.equal((await login(password)).status, 401);

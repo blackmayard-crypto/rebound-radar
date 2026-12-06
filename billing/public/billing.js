@@ -177,6 +177,20 @@ $('email-login').addEventListener('submit', event => {
     $('email-login').reset();
   });
 });
+$('restart-password-reset').addEventListener('click', () => {
+  const address = $('confirm-reset-email').value;
+  emailToken = null;
+  $('email-confirm').reset();
+  $('email-confirm').hidden = true;
+  $('email-title').textContent = 'Sign in with email and password';
+  $('password-setup').hidden = false;
+  $('password-login').hidden = !account.hidden;
+  $('show-password-email').setAttribute('aria-expanded', 'true');
+  $('email-login').hidden = false;
+  $('email-message').textContent = '';
+  $('email-address').value = address;
+  $('email-address').focus();
+});
 async function openPlans() {
   await refresh();
   if (!account.hidden) {
@@ -194,7 +208,8 @@ $('email-confirm').addEventListener('submit', event => {
       return;
     }
     try {
-      await api('email/confirm', { token: emailToken, password });
+      await api('email/confirm', { token: emailToken, password,
+        email: passwordLink ? $('confirm-reset-email').value : undefined });
     } catch (error) {
       $('email-message').textContent = error.message;
       return;
@@ -221,9 +236,10 @@ action(async () => {
   }
   if (passwordLink) {
     $('new-password-fields').hidden = false;
-    $('confirm-email-note').textContent = 'Choose a password to open your subscription plans.';
-    $('new-password').required = $('repeat-password').required = true;
+    $('confirm-email-note').textContent = 'Confirm your email address and choose a password to open your subscription plans.';
+    $('confirm-reset-email').required = $('new-password').required = $('repeat-password').required = true;
     $('confirm-email').textContent = 'Save password and view plans';
+    $('restart-password-reset').hidden = false;
   }
   const offerNow = Date.now();
   $('holiday-offer').hidden = !config.production || !config.checkoutOpen ||
@@ -231,6 +247,6 @@ action(async () => {
   $('sandbox-label').hidden = config.production;
   $('sandbox-note').hidden = config.production;
   await refresh(checkoutReturn);
-  if (!$('email-confirm').hidden) $(passwordLink ? 'new-password' : 'confirm-email').focus();
+  if (!$('email-confirm').hidden) $(passwordLink ? 'confirm-reset-email' : 'confirm-email').focus();
   else if (location.hash === '#plans' && !account.hidden) $('plans').focus();
 });
