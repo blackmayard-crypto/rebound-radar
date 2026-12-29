@@ -136,6 +136,10 @@ closing price per trading day into `research_daily_closes` using bound statement
 Use an authorized display source and record its name and link. The chart shows up
 to 120 historical trading days with the latest trading date labeled. It leaves
 the price display empty for a ticker with no imported history.
+With an externally hosted chart, the optional `external_chart_url` supplies
+a link while licensed data is pending. Leave the price-source fields empty
+until authorized closes are available. The product displays imported prices
+only when their source is identified.
 
 When publishing an edition, add one `research_edition_companies` row for each
 covered ticker with the event date, headline, and original filing or earnings

@@ -31,7 +31,8 @@ export async function readResearchTools(env, member, selectedSymbol, now) {
   const [catalog, alert] = await Promise.all([
     env.DB.prepare(`
       SELECT s.symbol, s.company_name AS name, s.price_source_name AS sourceName,
-        s.price_source_url AS sourceUrl, w.member_id IS NOT NULL AS followed
+        s.price_source_url AS sourceUrl, s.external_chart_url AS externalChartUrl,
+        w.member_id IS NOT NULL AS followed
       FROM research_symbols s
       LEFT JOIN research_watchlist w ON w.symbol = s.symbol AND w.member_id = ?
       ORDER BY s.symbol
@@ -54,8 +55,8 @@ export async function readResearchTools(env, member, selectedSymbol, now) {
         ORDER BY c.catalyst_day DESC, e.publish_at DESC, e.edition_id DESC LIMIT 20`).bind(company.symbol, now).all(),
     ]);
     chart = {
-      ...company, sourceUrl: httpsLink(company.sourceUrl),
-      prices: prices.results.reverse(),
+      ...company, sourceUrl: httpsLink(company.sourceUrl), externalChartUrl: httpsLink(company.externalChartUrl),
+      prices: company.sourceName && httpsLink(company.sourceUrl) ? prices.results.reverse() : [],
       events: editions.results.map(event => ({ ...event, sourceUrl: httpsLink(event.sourceUrl) })),
     };
   }

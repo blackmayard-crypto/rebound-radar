@@ -86,6 +86,10 @@ function render() {
   $('research-follows').textContent = followed.length ? `Following ${followed.join(', ')}` : 'Your watchlist is empty.';
   $('research-history').hidden = !chart.prices.length;
   $('research-no-prices').hidden = !!chart.prices.length;
+  const externalChart = $('research-external-chart');
+  externalChart.hidden = !!chart.prices.length || !chart.externalChartUrl;
+  externalChart.replaceChildren();
+  if (!externalChart.hidden) externalChart.append(link(`View ${chart.symbol} chart on the provider’s site`, chart.externalChartUrl));
   if (chart.prices.length) {
     slider.max = String(chart.prices.length - 1);
     slider.value = slider.max;

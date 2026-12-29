@@ -1,8 +1,10 @@
 CREATE TABLE research_symbols (
   symbol TEXT PRIMARY KEY,
   company_name TEXT NOT NULL,
-  price_source_name TEXT NOT NULL,
-  price_source_url TEXT NOT NULL CHECK (price_source_url LIKE 'https://%')
+  price_source_name TEXT,
+  price_source_url TEXT CHECK (price_source_url LIKE 'https://%'),
+  external_chart_url TEXT CHECK (external_chart_url LIKE 'https://%'),
+  CHECK ((price_source_name IS NULL) = (price_source_url IS NULL))
 );
 
 CREATE TABLE research_daily_closes (

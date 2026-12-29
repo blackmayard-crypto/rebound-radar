@@ -43,9 +43,10 @@ beforeEach(async () => {
   await write('INSERT INTO members (member_id, stripe_customer) VALUES (?, ?), (?, NULL)', member.member_id, 'cus_fixture', other.member_id);
   await write('INSERT INTO email_identities VALUES (?, ?), (?, ?)', await verifiedEmail(email), member.member_id,
     await verifiedEmail(inheritedAddress), other.member_id);
-  await write('INSERT INTO research_symbols VALUES (?, ?, ?, ?), (?, ?, ?, ?)',
+  await write(`INSERT INTO research_symbols (symbol, company_name, price_source_name, price_source_url, external_chart_url)
+    VALUES (?, ?, ?, ?, NULL), (?, ?, NULL, NULL, ?)`,
     'EXAM', 'Example Company', 'Example source', 'https://example.test/prices',
-    'TEST', 'Test Company', 'Example source', 'https://example.test/prices-test');
+    'TEST', 'Test Company', 'https://example.test/market-chart');
   await write('INSERT INTO research_daily_closes VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)',
     'EXAM', '2026-12-28', 2100, 'EXAM', '2026-12-29', 2300, 'EXAM', '2027-01-02', 2500);
   await write('INSERT INTO research_editions VALUES (?, ?, ?, ?), (?, ?, ?, ?), (?, ?, ?, ?)',
@@ -76,6 +77,9 @@ test('historical chart uses chronological closes and hides future prices and unp
   const b = await readResearchTools(env, other, 'EXAM', timestamp);
   assert.equal(b.companies[0].followed, false);
   assert.equal(b.alerts.enabled, false);
+  const external = await readResearchTools(env, member, 'TEST', timestamp);
+  assert.deepEqual(external.chart.prices, []);
+  assert.equal(external.chart.externalChartUrl, 'https://example.test/market-chart');
   await assert.rejects(readResearchTools(env, member, 'OTHER', timestamp), { status: 404 });
 });
 
