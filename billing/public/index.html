@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Billing Sandbox · Rebound Radar</title>
+  <title>Research subscriptions · Rebound Radar</title>
   <link rel="stylesheet" href="/style.css">
   <script type="module" src="/billing.js"></script>
 </head>
@@ -13,27 +13,146 @@
     <a href="/beta" class="btn">Open free beta</a>
   </header>
   <main>
-    <p class="eyebrow">STRIPE SANDBOX</p>
+    <p class="eyebrow" id="sandbox-label" hidden>STRIPE SANDBOX</p>
     <h1>Research subscriptions</h1>
-    <p class="muted">Use Stripe test cards. This preview uses billing fixtures and does not include stock rankings or research editions.</p>
-    <p id="status" role="status" aria-live="polite">Checking your sandbox session…</p>
-    <form id="login" hidden>
-      <label for="token">Sandbox access code</label>
-      <input id="token" name="token" type="password" autocomplete="off" required>
-      <button class="btn primary">Sign in</button>
-    </form>
-    <section id="account" hidden aria-label="Sandbox account">
+    <section id="holiday-offer" class="holiday-offer" aria-labelledby="holiday-title" hidden>
+      <p class="offer-eyebrow">HOLIDAY ANNUAL OFFER · ENDS DECEMBER 31, 2026 ET</p>
+      <h2 id="holiday-title">50% OFF <span>your first year</span></h2>
+      <p class="offer-prices">Pro <s>$99</s> $49.50 · Premium <s>$199</s> $99.50</p>
+      <p>First-year annual prices in USD. New annual members only.</p>
+      <a id="holiday-cta" class="btn offer-cta" href="/api/auth/start">Sign in to get 50% off</a>
+      <p class="offer-terms">Renews automatically at $99/year for Pro or $199/year for Premium unless canceled before renewal.</p>
+    </section>
+    <section id="monthly-intro" class="card pilot" aria-labelledby="monthly-intro-title" hidden>
+      <h2 id="monthly-intro-title">Try a monthly plan at an introductory rate</h2>
+      <p>For your first three months, Pro is $5/month and Premium is $10/month. Starting in month four, plans renew at $9.99/month for Pro or $19.99/month for Premium.</p>
+      <p class="muted">Available to eligible new members. Cancel before renewal in the billing portal.</p>
+    </section>
+    <p class="muted" id="sandbox-note" hidden>Use Stripe test cards. This preview uses billing fixtures and does not include stock rankings or research editions.</p>
+    <p id="status" role="status" aria-live="polite">Checking your session…</p>
+    <p id="plan-preview" hidden>Pro is $9.99/month or $99/year. Premium is $19.99/month or $199/year.</p>
+    <section id="account" hidden aria-label="Member account">
+      <div id="plans" class="plans" aria-label="Available subscriptions" tabindex="-1"></div>
       <div class="actions">
         <button class="btn" id="manage" hidden>Manage billing</button>
         <button class="btn" id="refresh">Refresh status</button>
         <button class="btn" id="logout">Sign out</button>
       </div>
-      <div id="plans" class="plans" aria-label="Available subscriptions"></div>
       <section id="research" class="card" aria-labelledby="research-title" hidden>
         <h2 id="research-title">Research access</h2>
+        <p id="edition-note" role="status" hidden></p>
         <p id="weekday"></p>
         <p id="ai"></p>
       </section>
+      <section id="research-tools" class="card" aria-labelledby="research-tools-title" hidden>
+        <h2 id="research-tools-title">Company research and watchlist</h2>
+        <p id="research-tools-message" role="status"></p>
+        <div id="research-company-panel" hidden>
+          <div class="actions">
+            <div>
+              <label for="research-company">Company</label>
+              <select id="research-company"></select>
+            </div>
+            <button class="btn" id="research-follow" type="button"></button>
+          </div>
+          <p id="research-follows" class="muted"></p>
+          <div id="research-history" hidden>
+            <h3>Daily closing prices</h3>
+            <canvas id="research-chart" width="760" height="245" aria-hidden="true"></canvas>
+            <label for="research-chart-day">Explore trading days</label>
+            <input id="research-chart-day" type="range" min="0" step="1">
+            <output id="research-chart-value" for="research-chart-day"></output>
+            <p class="muted">Dots mark earnings or research events on trading days.</p>
+            <p id="research-chart-source" class="muted"></p>
+          </div>
+          <p id="research-no-prices" class="muted" hidden>Historical prices are unavailable for this company.</p>
+          <p id="research-external-chart" hidden></p>
+          <h3>Earnings and research timeline</h3>
+          <ul id="research-events"></ul>
+          <p id="research-no-events" class="muted" hidden>No published events for this company yet.</p>
+          <h3>Watchlist email</h3>
+          <p id="research-alert-status" class="muted"></p>
+          <form id="research-alert-form">
+            <label for="research-alert-email">Email verified on this account</label>
+            <input id="research-alert-email" type="email" autocomplete="email" maxlength="254" required>
+            <label class="research-consent"><input id="research-alert-consent" type="checkbox" required>
+              Email me when Rebound Radar publishes new research on companies I follow.</label>
+            <button class="btn primary" type="submit">Enable watchlist email</button>
+          </form>
+          <button class="btn" id="research-alert-stop" type="button" hidden>Turn off watchlist email</button>
+        </div>
+      </section>
+    </section>
+    <a class="btn primary" id="member-login" href="/api/auth/start" hidden>Sign up or sign in with Google</a>
+    <section id="email-access" class="card" aria-labelledby="email-title" hidden>
+      <h2 id="email-title">Register or sign in with any email</h2>
+      <p id="magic-intro">Verify your email with a secure one-time link. Registration is free.</p>
+      <p id="email-link-note" hidden>Already signed in? Verify an email here to add email sign-in to this same account. Existing Google members should sign in with Google first so their paid access stays linked.</p>
+      <form id="password-login" hidden>
+        <label for="password-email">Email address</label>
+        <input id="password-email" name="username" type="email" autocomplete="username" maxlength="254" required>
+        <label for="member-password">Password</label>
+        <div class="password-entry">
+          <input id="member-password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+          <button class="btn password-toggle" type="button" aria-controls="member-password" aria-label="Show password" data-password-label="password">Show</button>
+        </div>
+        <button class="btn primary" type="submit">Sign in and view plans</button>
+      </form>
+      <p id="password-setup" hidden><button class="btn" id="show-password-email" type="button" aria-controls="email-login" aria-expanded="false">Create an account or reset your password</button></p>
+      <form id="email-login">
+        <label for="email-address">Email address</label>
+        <input id="email-address" name="email" type="email" autocomplete="email" maxlength="254" required>
+        <button class="btn primary" id="send-email-link" type="submit">Send secure sign-in link</button>
+      </form>
+      <form id="email-confirm" hidden>
+        <p id="confirm-email-note">Confirm the email sign-in you requested in this browser.</p>
+        <div id="new-password-fields" hidden>
+          <label for="confirm-reset-email">Email address used to request the link</label>
+          <input id="confirm-reset-email" name="username" type="email" autocomplete="username" maxlength="254">
+          <label for="new-password">New password</label>
+          <div class="password-entry">
+            <input id="new-password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="password-length">
+            <button class="btn password-toggle" type="button" aria-controls="new-password" aria-label="Show new password" data-password-label="new password">Show</button>
+          </div>
+          <p class="muted" id="password-length">Use 15 to 128 characters.</p>
+          <label for="repeat-password">Confirm new password</label>
+          <div class="password-entry">
+            <input id="repeat-password" type="password" autocomplete="new-password" maxlength="256">
+            <button class="btn password-toggle" type="button" aria-controls="repeat-password" aria-label="Show password confirmation" data-password-label="password confirmation">Show</button>
+          </div>
+        </div>
+        <button class="btn primary" id="confirm-email" type="submit">Confirm email sign-in</button>
+        <button class="btn" id="restart-password-reset" type="button" hidden>Request another password link</button>
+      </form>
+      <p id="email-message" role="status" aria-live="polite"></p>
+    </section>
+    <form id="login" hidden>
+      <label for="token">Sandbox access code</label>
+      <input id="token" name="token" type="password" autocomplete="off" required>
+      <button class="btn primary">Sign in</button>
+    </form>
+    <section class="card pilot" aria-labelledby="pilot-title">
+      <h2 id="pilot-title">3R editorial research pilot</h2>
+      <p>Pro includes dated, source-linked company research editions. Premium includes the Pro edition plus expanded AI-industry analysis. Read editions in your member account.</p>
+      <p class="muted">The free automated scanner remains a demo. This subscription does not include live trading signals, automated stock recommendations, brokerage services, or a guaranteed number of picks. Research is general information, not personalized investment advice. Investing can result in loss.</p>
+      <p><a href="#billing-disclosures">Billing and cancellation</a> · <a href="#privacy">Privacy and support</a></p>
+    </section>
+    <section id="billing-disclosures" class="card disclosures" aria-labelledby="billing-title">
+      <h2 id="billing-title">Billing, cancellation, and refunds</h2>
+      <p>Pro: $9.99 monthly or $99 annually. Premium: $19.99 monthly or $199 annually. Prices are in USD. Review the total in Stripe Checkout before paying.</p>
+      <p>Subscriptions renew automatically at the selected monthly or annual price until canceled. New members choosing an eligible annual plan during December 1–31, 2026 Eastern receive 50% off the first year: Pro $49.50 or Premium $99.50. Annual renewals are $99 or $199 respectively.</p>
+      <p>Cancel before renewal using Manage billing in your signed-in account. Cancellation stops the next renewal and normally retains access through the paid period. Cancellation does not automatically refund a payment. To request a refund or report a billing error, use the publisher contact details on your Stripe receipt or reply to a Rebound Radar newsletter. Refund requests require review; no automatic or guaranteed refund is offered here. Applicable consumer rights are unaffected.</p>
+      <p>Access requires a confirmed Stripe payment, not just a checkout return. Failed or unverified payments do not unlock research. A dispute, a refund reducing payment below the amount due, or a fraud review can suspend access. A refund and cancellation are separate actions.</p>
+    </section>
+    <section id="privacy" class="card disclosures" aria-labelledby="privacy-title">
+      <h2 id="privacy-title">Privacy and support</h2>
+      <p>Google is used to verify account identity. The membership application requests the OpenID scope and stores a hashed account identifier rather than your Google password. Secure session cookies support sign-in; sessions expire after eight hours.</p>
+      <p>Rebound Radar uses Resend to deliver verification links for email accounts and password recovery. Links expire after 10 minutes and work once. Password recovery asks you to confirm your email address. Linking an email to a signed-in account requires the requesting browser. The membership database stores an email-derived identifier and a salted hash of your Rebound Radar password. Rate limits use hashed address and network identifiers. Creating an account does not subscribe you to marketing or activate paid access.</p>
+      <p>Cloudflare hosts the membership service and database. We store account and Stripe customer identifiers, checkout reservations, payment-verification and fraud-review records, and research editions. Stripe processes payment details and manages billing. Card numbers are not stored in the membership database. Google, Stripe, and Cloudflare process information under their respective privacy policies.</p>
+      <p>The free newsletter is separate; a paid membership does not automatically subscribe you to marketing email. Use the unsubscribe link in newsletter emails to stop those messages. For account, privacy, correction, deletion, refund, or support requests, reply to a Rebound Radar newsletter or use the publisher contact details on your Stripe receipt. Billing records may need to be retained for accounting, fraud prevention, and legal obligations.</p>
+      <p id="research-tools-privacy" hidden>Member watchlists store the companies you follow. If you enable watchlist email, Rebound Radar stores your verified delivery address and uses Resend to send research alerts. Turn them off in your account or from an alert email to remove the delivery address from your alert preferences.</p>
+      <p><a href="https://policies.google.com/privacy" rel="noopener noreferrer">Google privacy</a> · <a href="https://stripe.com/privacy" rel="noopener noreferrer">Stripe privacy</a> · <a href="https://www.cloudflare.com/privacypolicy/" rel="noopener noreferrer">Cloudflare privacy</a></p>
+      <p class="muted">Pilot disclosures updated December 4, 2026. Research editions identify their own source-check dates. Historical research can become outdated; no investment performance is promised.</p>
     </section>
   </main>
 </body>
