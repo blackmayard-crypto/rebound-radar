@@ -122,3 +122,42 @@ before opening live checkout. Confirm portal cancellation, customer-facing
 policies, and the content publishing process. Set `ENABLE_LIVE_CHECKOUT=true`
 only once the production configuration is ready. Verify the first live order's
 entitlement and publish the membership link from the free beta.
+
+## Company research tools and watchlist email
+
+Apply `0006_research_tools.sql` to the target database before setting
+`ENABLE_RESEARCH_TOOLS=true`. This flag adds the tools to paid member accounts.
+It does not modify subscription prices, the free beta or newsletter,
+or the existing research editor workflow. The sender stays off independently.
+
+For each covered company, insert its canonical ticker, name, and approved USD
+daily-close source in `research_symbols`. Load one date and integer USD-cent
+closing price per trading day into `research_daily_closes` using bound statements.
+Use an authorized display source and record its name and link. The chart shows up
+to 120 historical trading days with the latest trading date labeled. It leaves
+the price display empty for a ticker with no imported history.
+With an externally hosted chart, the optional `external_chart_url` supplies
+a link while licensed data is pending. Leave the price-source fields empty
+until authorized closes are available. The product displays imported prices
+only when their source is identified.
+
+When publishing an edition, add one `research_edition_companies` row for each
+covered ticker with the event date, headline, and original filing or earnings
+source URL. Use the same edition ID as `research_editions`. Write the edition
+and company rows together before its publication time. Editions appear when
+`publish_at` arrives. An alert links to that specific edition and includes
+no paywalled text.
+
+To activate alert delivery, verify the existing Resend sender and configure a
+15-minute Cron Trigger for the membership Worker. Set
+`ENABLE_RESEARCH_ALERT_DELIVERY=true` only when ready to send. The job processes
+up to 15 eligible member-edition pairs per run from editions published in the
+last 12 hours. It rechecks paid access before sending and uses a single Resend
+idempotency key per member and edition inside that window. A member must follow
+at least one covered company and have opted in before publication. To opt in,
+they enter an address verified on their membership account. Google members can
+link an address using the existing email verification flow.
+
+Turn off delivery by disabling its flag or removing the Cron Trigger.
+Unsubscribe links continue to work while sending and the chart are disabled.
+Opting out removes the saved alert delivery address and retains the watchlist.
