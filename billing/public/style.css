@@ -44,3 +44,18 @@ a { color: var(--mint); }
 .holiday-offer s { opacity: .65; font-size: .8em; }
 .holiday-offer .offer-cta { margin: 8px 0; background: #10271e; color: #fff; border-color: #10271e; font-weight: 750; padding: 11px 22px; }
 .holiday-offer .offer-terms { max-width: 680px; margin: 8px auto 0; font-size: 12px; line-height: 1.6; }
+
+#research-tools select {
+  max-width: 100%;
+  padding: .55rem;
+  border: 1px solid #3b4e5e;
+  border-radius: .35rem;
+  background: #13212f;
+  color: #eef5f8;
+}
+#research-chart { display: block; width: 100%; height: auto; background: #0a141f; border-radius: .4rem; }
+#research-chart-day { padding: 0; width: 100%; accent-color: #a6edcf; }
+#research-events { padding-inline-start: 1.3rem; }
+#research-events li + li { margin-top: .6rem; }
+.research-consent { display: flex; align-items: baseline; gap: .5rem; }
+.research-consent input { width: auto; margin: 0; }

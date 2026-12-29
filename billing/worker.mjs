@@ -5,6 +5,10 @@ import { emailConfigured, emailCookie, normalizeEmail, requestEmailSignIn, confi
 import { normalizedPassword, signInWithPassword } from './passwords.mjs';
 import { liveStripeKeyIssue } from './stripe-key.mjs';
 import { entitlement, handleWebhook, openPortal, RequestError, startCheckout, stripeClient } from './stripe.mjs';
+import {
+  deliverResearchAlerts, readResearchTools, stopResearchAlerts,
+  updateResearchAlerts, updateResearchWatchlist,
+} from './research-tools.mjs';
 
 const NO_CACHE = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 const API = {
@@ -20,6 +24,10 @@ const API = {
   '/api/checkout': 'POST',
   '/api/portal': 'POST',
   '/api/research': 'GET',
+  '/api/research-tools': 'GET',
+  '/api/research-watchlist': 'POST',
+  '/api/research-alerts': 'POST',
+  '/api/research-alerts/unsubscribe': 'POST',
   '/api/webhook': 'POST',
 };
 
@@ -98,8 +106,14 @@ function publicPlans(env, member, status, now) {
   });
 }
 
-export function createWorker({ client = stripeClient, clock = () => Date.now(), exchangeIdentity, sendEmail } = {}) {
+export function createWorker({ client = stripeClient, clock = () => Date.now(), exchangeIdentity, sendEmail, sendAlert } = {}) {
   return {
+    async scheduled(_event, env) {
+      if (!isProduction(env)) return;
+      const now = Math.floor(clock() / 1000);
+      await deliverResearchAlerts(env, sandboxOrigin(env.PUBLIC_ORIGIN), now,
+        member => entitlement(client(env.STRIPE_LIVE_KEY, true), env, member, now), sendAlert);
+    },
     async fetch(request, env) {
       const url = new URL(request.url);
       try {
@@ -150,6 +164,11 @@ export function createWorker({ client = stripeClient, clock = () => Date.now(), 
         }
         if (method === 'POST' && request.headers.get('Origin') !== origin) {
           throw new RequestError(403, 'Unexpected origin.');
+        }
+        if (url.pathname === '/api/research-alerts/unsubscribe') {
+          if (!production) throw new RequestError(404, 'Unknown route.');
+          await stopResearchAlerts(env.DB, (await readJson(request)).token);
+          return json({ enabled: false });
         }
 
         const session = sessionToken(request, production);
@@ -206,6 +225,7 @@ export function createWorker({ client = stripeClient, clock = () => Date.now(), 
 
         const member = await getMember(env.DB, env.TESTER_HASHES, session, now, production);
         if (!member) throw new RequestError(401, 'Sign in to access billing.');
+        const researchTools = production && env.ENABLE_RESEARCH_TOOLS === 'true';
 
         switch (url.pathname) {
           case '/api/checkout': {
@@ -218,6 +238,20 @@ export function createWorker({ client = stripeClient, clock = () => Date.now(), 
           }
           case '/api/portal':
             return json(await openPortal(billingClient(), env, member, origin));
+          case '/api/research-tools':
+          case '/api/research-watchlist':
+          case '/api/research-alerts': {
+            if (!researchTools) throw new RequestError(404, 'Research tools are unavailable.');
+            const access = await entitlement(member.stripe_customer ? billingClient() : null, env, member, now);
+            if (access.tier === 'free') throw new RequestError(403, 'A verified subscription is required.');
+            if (url.pathname === '/api/research-tools') {
+              return json(await readResearchTools(env, member, url.searchParams.get('symbol'), now));
+            }
+            const body = await readJson(request);
+            if (url.pathname === '/api/research-watchlist') await updateResearchWatchlist(env.DB, member, body, now);
+            else await updateResearchAlerts(env.DB, member, body, now);
+            return json({ saved: true });
+          }
           case '/api/status':
           case '/api/research': {
             const access = await entitlement(member.stripe_customer ? billingClient() : null, env, member, now);
@@ -226,13 +260,21 @@ export function createWorker({ client = stripeClient, clock = () => Date.now(), 
                 ...access,
                 hasBillingAccount: Boolean(member.stripe_customer),
                 plans: publicPlans(env, member, access.status, now),
+                ...(researchTools && access.tier !== 'free' && { researchTools: true }),
                 checkoutOpen: !production || await liveCheckoutOpen(env, now),
               });
             }
             if (access.tier === 'free') throw new RequestError(403, 'A verified subscription is required.');
             if (production) {
-              const edition = await latestEdition(env, now);
-              if (!edition) throw new RequestError(503, 'No research edition is available.');
+              const selectedEdition = researchTools ? url.searchParams.get('edition') : null;
+              if (selectedEdition !== null && (!selectedEdition || selectedEdition.length > 128)) {
+                throw new RequestError(400, 'Choose a valid research edition.');
+              }
+              const edition = selectedEdition === null ? await latestEdition(env, now) : await env.DB.prepare(`
+                SELECT weekday_research, premium_research FROM research_editions
+                WHERE edition_id = ? AND publish_at <= ?
+              `).bind(selectedEdition, now).first();
+              if (!edition) throw new RequestError(selectedEdition === null ? 503 : 404, 'No research edition is available.');
               return json({
                 tier: access.tier,
                 weekdayResearch: edition.weekday_research,

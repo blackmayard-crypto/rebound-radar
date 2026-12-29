@@ -1,8 +1,17 @@
+import { loadResearchTools, resetResearchTools } from './research-tools.js';
+
 const $ = id => document.getElementById(id);
 const status = $('status');
 const login = $('login');
 const account = $('account');
 const params = new URLSearchParams(location.search);
+const linkedEdition = params.get('edition');
+const pendingEditionKey = 'rebound-radar-research-edition';
+try {
+  if (linkedEdition && linkedEdition.length <= 128) sessionStorage.setItem(pendingEditionKey, linkedEdition);
+} catch {
+  // Opening the edition still works directly if storage is unavailable.
+}
 const emailLink = new URLSearchParams(location.hash.slice(1));
 let emailToken = emailLink.get('email_token');
 const passwordLink = emailToken && emailLink.get('purpose') === 'password';
@@ -24,6 +33,7 @@ const signInMessage = Object.hasOwn(signInMessages, params.get('reason'))
 if (checkoutReturn || signInFailed) history.replaceState(null, '', '/');
 let config;
 let busy = false;
+let openedEdition = false;
 
 async function api(route, data) {
   const response = await fetch('/api/' + route, data === undefined ? {} : {
@@ -63,7 +73,10 @@ function card(plan, canSubscribe) {
 }
 
 async function refresh(returnState = null) {
+  openedEdition = false;
   $('research').hidden = true;
+  $('edition-note').hidden = true;
+  resetResearchTools();
   try {
     const current = await api('status');
     login.hidden = true;
@@ -78,14 +91,34 @@ async function refresh(returnState = null) {
     const canSubscribe = current.checkoutOpen && ['none', 'canceled', 'incomplete_expired'].includes(current.status);
     $('plans').replaceChildren(...current.plans.map(plan => card(plan, canSubscribe)));
     if (current.tier !== 'free') {
-      const research = await api('research');
+      let requestedEdition = current.researchTools ? linkedEdition : null;
+      if (current.researchTools && !requestedEdition) {
+        try { requestedEdition = sessionStorage.getItem(pendingEditionKey); } catch { /* Optional continuation. */ }
+      }
+      const research = await api(requestedEdition ? 'research?' + new URLSearchParams({ edition: requestedEdition }) : 'research')
+        .catch(error => {
+          if (!requestedEdition || error.status !== 404) throw error;
+          $('edition-note').textContent = 'That edition is unavailable. Showing the latest published research.';
+          $('edition-note').hidden = false;
+          return api('research');
+        });
       $('weekday').textContent = research.weekdayResearch;
       $('ai').textContent = research.aiResearch ?? '';
       $('ai').hidden = !research.aiResearch;
       $('research').hidden = false;
+      if (requestedEdition) {
+        try { sessionStorage.removeItem(pendingEditionKey); } catch { /* Optional continuation. */ }
+        if (!$('edition-note').hidden) requestedEdition = null;
+        if (requestedEdition) {
+          openedEdition = true;
+          history.replaceState(null, '', '/?' + new URLSearchParams({ edition: requestedEdition }) + '#research');
+          $('research').scrollIntoView();
+        }
+      }
       const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(current.accessUntil));
       status.textContent = current.cancelAtPeriodEnd ? `Cancellation scheduled. Access through ${date}.` :
         `${current.tier === 'pro' ? 'Pro' : 'Premium'} access verified through ${date}.`;
+      if (current.researchTools) await loadResearchTools(api);
     } else if (returnState === 'returned' || current.status === 'active' || current.status === 'incomplete') {
       status.textContent = 'Waiting for Stripe payment verification. Refresh status in a moment.';
     } else if (returnState === 'abandoned') {
@@ -198,7 +231,7 @@ $('restart-password-reset').addEventListener('click', () => {
 });
 async function openPlans() {
   await refresh();
-  if (!account.hidden) {
+  if (!account.hidden && !openedEdition) {
     history.replaceState(null, '', '#plans');
     $('plans').focus();
   }

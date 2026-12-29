@@ -40,8 +40,46 @@
       </div>
       <section id="research" class="card" aria-labelledby="research-title" hidden>
         <h2 id="research-title">Research access</h2>
+        <p id="edition-note" role="status" hidden></p>
         <p id="weekday"></p>
         <p id="ai"></p>
+      </section>
+      <section id="research-tools" class="card" aria-labelledby="research-tools-title" hidden>
+        <h2 id="research-tools-title">Company research and watchlist</h2>
+        <p id="research-tools-message" role="status"></p>
+        <div id="research-company-panel" hidden>
+          <div class="actions">
+            <div>
+              <label for="research-company">Company</label>
+              <select id="research-company"></select>
+            </div>
+            <button class="btn" id="research-follow" type="button"></button>
+          </div>
+          <p id="research-follows" class="muted"></p>
+          <div id="research-history" hidden>
+            <h3>Daily closing prices</h3>
+            <canvas id="research-chart" width="760" height="245" aria-hidden="true"></canvas>
+            <label for="research-chart-day">Explore trading days</label>
+            <input id="research-chart-day" type="range" min="0" step="1">
+            <output id="research-chart-value" for="research-chart-day"></output>
+            <p class="muted">Dots mark earnings or research events on trading days.</p>
+            <p id="research-chart-source" class="muted"></p>
+          </div>
+          <p id="research-no-prices" class="muted" hidden>Historical prices are unavailable for this company.</p>
+          <h3>Earnings and research timeline</h3>
+          <ul id="research-events"></ul>
+          <p id="research-no-events" class="muted" hidden>No published events for this company yet.</p>
+          <h3>Watchlist email</h3>
+          <p id="research-alert-status" class="muted"></p>
+          <form id="research-alert-form">
+            <label for="research-alert-email">Email verified on this account</label>
+            <input id="research-alert-email" type="email" autocomplete="email" maxlength="254" required>
+            <label class="research-consent"><input id="research-alert-consent" type="checkbox" required>
+              Email me when Rebound Radar publishes new research on companies I follow.</label>
+            <button class="btn primary" type="submit">Enable watchlist email</button>
+          </form>
+          <button class="btn" id="research-alert-stop" type="button" hidden>Turn off watchlist email</button>
+        </div>
       </section>
     </section>
     <a class="btn primary" id="member-login" href="/api/auth/start" hidden>Sign up or sign in with Google</a>
@@ -111,6 +149,7 @@
       <p>Rebound Radar uses Resend to deliver verification links for email accounts and password recovery. Links expire after 10 minutes and work once. Password recovery asks you to confirm your email address. Linking an email to a signed-in account requires the requesting browser. The membership database stores an email-derived identifier and a salted hash of your Rebound Radar password. Rate limits use hashed address and network identifiers. Creating an account does not subscribe you to marketing or activate paid access.</p>
       <p>Cloudflare hosts the membership service and database. We store account and Stripe customer identifiers, checkout reservations, payment-verification and fraud-review records, and research editions. Stripe processes payment details and manages billing. Card numbers are not stored in the membership database. Google, Stripe, and Cloudflare process information under their respective privacy policies.</p>
       <p>The free newsletter is separate; a paid membership does not automatically subscribe you to marketing email. Use the unsubscribe link in newsletter emails to stop those messages. For account, privacy, correction, deletion, refund, or support requests, reply to a Rebound Radar newsletter or use the publisher contact details on your Stripe receipt. Billing records may need to be retained for accounting, fraud prevention, and legal obligations.</p>
+      <p id="research-tools-privacy" hidden>Member watchlists store the companies you follow. If you enable watchlist email, Rebound Radar stores your verified delivery address and uses Resend to send research alerts. Turn them off in your account or from an alert email to remove the delivery address from your alert preferences.</p>
       <p><a href="https://policies.google.com/privacy" rel="noopener noreferrer">Google privacy</a> · <a href="https://stripe.com/privacy" rel="noopener noreferrer">Stripe privacy</a> · <a href="https://www.cloudflare.com/privacypolicy/" rel="noopener noreferrer">Cloudflare privacy</a></p>
       <p class="muted">Pilot disclosures updated December 4, 2026. Research editions identify their own source-check dates. Historical research can become outdated; no investment performance is promised.</p>
     </section>

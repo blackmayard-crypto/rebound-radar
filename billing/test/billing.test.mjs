@@ -23,7 +23,7 @@ let platform;
 
 before(async () => {
   platform = await getPlatformProxy({ configPath: 'wrangler.jsonc', persist: false });
-  for (const migration of ['0001_sandbox.sql', '0002_holiday_checkout.sql', '0003_production_members.sql', '0004_email_sign_in.sql', '0005_email_passwords.sql']) {
+  for (const migration of ['0001_sandbox.sql', '0002_holiday_checkout.sql', '0003_production_members.sql', '0004_email_sign_in.sql', '0005_email_passwords.sql', '0006_research_tools.sql']) {
     const schema = await readFile(new URL('../migrations/' + migration, import.meta.url), 'utf8');
     await platform.env.DB.batch(schema.split(';').filter(sql => sql.trim()).map(sql => platform.env.DB.prepare(sql)));
   }
@@ -722,7 +722,9 @@ test('verified production payments unlock the appropriate edition for both tiers
     const cookie = await productionLogin(f, subject);
     const other = await productionLogin(f, 'observer-' + key);
     f.env.ENABLE_LIVE_CHECKOUT = 'true';
+    f.env.ENABLE_RESEARCH_TOOLS = 'true';
     const edition = f.env.DB.prepare('INSERT OR IGNORE INTO research_editions VALUES (?, ?, ?, ?)');
+    await edition.bind('archived-test', 'Earlier weekday edition', 'Earlier Premium edition', timestamp - 1000).run();
     await edition.bind('production-test', 'Weekday edition', 'Premium edition', timestamp).run();
     await edition.bind('future-test', 'Future weekday edition', 'Future Premium edition', timestamp + 1000).run();
     f.env.STRIPE_HOLIDAY_COUPON = f.state.coupon.id;
@@ -748,6 +750,14 @@ test('verified production payments unlock the appropriate edition for both tiers
       aiResearch: plan.tier === 'premium' ? 'Premium edition' : null,
     });
     assert.equal((await f.call('/api/research', { cookie: other })).status, 403);
+    assert.equal((await f.call('/api/research?edition=future-test', { cookie })).status, 404);
+    assert.deepEqual(await (await f.call('/api/research?edition=archived-test', { cookie })).json(), {
+      tier: plan.tier,
+      weekdayResearch: 'Earlier weekday edition',
+      aiResearch: plan.tier === 'premium' ? 'Earlier Premium edition' : null,
+    });
+    assert.equal((await f.call('/api/research-tools', { cookie })).status, 200);
+    assert.equal((await f.call('/api/research-tools', { cookie: other })).status, 403);
   }
 });
 
